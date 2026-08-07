@@ -20,7 +20,6 @@ import {
   curveClass,
   dashedClass,
   gridLineClass,
-  inputClass,
   labelStackClass,
   markerStrokeClass,
   metricLabelClass,
@@ -29,8 +28,7 @@ import {
   surfaceClass,
 } from "../../components/ui-classes";
 
-type LessonStep = "shares" | "lorenz" | "policy";
-type PolicyType = "none" | "progressive" | "proportional" | "regressive";
+type LessonStep = "distribution" | "policy";
 type MetricKey =
   | "shares-bottom"
   | "shares-top"
@@ -39,6 +37,7 @@ type MetricKey =
   | "lorenz-ideal"
   | "lorenz-actual"
   | "lorenz-gap"
+  | "lorenz-gini"
   | "policy-type"
   | "policy-bottom"
   | "policy-top"
@@ -53,67 +52,86 @@ const lessonSteps: Array<{
   chartSubtitle: string;
 }> = [
   {
-    id: "shares",
-    title: "步骤一：市场结果与收入份额",
-    summary: "先看自由市场里，收入是如何在五等分人群之间分配的。",
+    id: "distribution",
+    title: "步骤一：市场结果与洛伦兹曲线",
+    summary: "在同一页里观察收入五等分份额，并把它转换成洛伦兹曲线。",
     description:
-      "市场会按照个人拥有的生产要素、技能、教育和资本来分配收入。由于起点不同，初次分配往往并不平均，结果就是少数高收入群体拿走了更大的一块蛋糕，而底层群体只分到很薄的一层。",
-    chartTitle: "收入五等分份额 (Income Quintiles)",
-    chartSubtitle: "拖动不平等程度，观察最穷 20% 与最富 20% 的收入份额如何被不断拉开。",
-  },
-  {
-    id: "lorenz",
-    title: "步骤二：认识洛伦兹曲线",
-    summary: "再把收入差距映射成标准图形，读懂不平等的几何含义。",
-    description:
-      "洛伦兹曲线把“累计人口占比”和“累计收入占比”连在一起。45 度对角线代表绝对平等，而真实世界里的曲线通常会向下弯。曲线离对角线越远，说明底层人群累积收入越慢，不平等越严重。",
-    chartTitle: "洛伦兹曲线 (Lorenz Curve)",
-    chartSubtitle: "拖动累计人口游标，对比理想平等状态下应得的收入份额，与现实中实际拥有的收入份额。",
+      "市场会按照个人拥有的生产要素、技能、教育和资本来分配收入。由于起点不同，初次分配往往并不平均，少数高收入群体会拿走更大的收入份额。洛伦兹曲线把这种收入差距映射为“累计人口占比”和“累计收入占比”的关系：45 度对角线代表绝对平等，真实曲线离对角线越远，不平等越严重。",
+    chartTitle: "收入份额与洛伦兹曲线",
+    chartSubtitle: "拖动不平等程度观察五等分收入份额变化，再用累计人口游标读取理想收入份额与实际收入份额的差距。",
   },
   {
     id: "policy",
-    title: "步骤三：税收与再分配",
-    summary: "最后加入税制与福利转移，看政府如何缩小或扩大贫富差距。",
+    title: "步骤二：税收与再分配",
+    summary: "选择是否使用累进税，再叠加政府补助，看政府如何缩小贫富差距。",
     description:
-      "政府既可以通过税收改变不同收入群体承担的负担，也可以通过转移支付把资源重新分配给低收入群体。累进税和福利补助会让洛伦兹曲线向平等线靠拢；累退税则会把曲线进一步向外推开。",
+      "政府可以选择使用累进税，让高收入群体承担更高税率；也可以叠加政府补助，把资源重新分配给低收入群体。使用累进税时，税后洛伦兹曲线显示为蓝色；政府补助显示为绿色，补助力度为 0 时与蓝色税后线重合，力度为 100 时与灰色绝对平等线重合。",
     chartTitle: "政策干预对收入分配的改变",
-    chartSubtitle: "保留税前基准曲线，再叠加税后与转移支付后的新曲线，观察不平等是被缓和还是被放大。",
+    chartSubtitle: "灰线是绝对平等线，橙线是税前基准；蓝线表示可选累进税后的结果，绿线表示叠加政府补助后的结果。",
   },
 ];
 
 const baseline = {
-  step: "shares" as LessonStep,
+  step: "distribution" as LessonStep,
   inequalityLevel: 50,
   populationCursor: 50,
-  policyType: "progressive" as PolicyType,
-  transferLevel: 0,
+  useProgressiveTax: true,
+  transferLevel: 35,
 };
 
-const equalShares = [20, 20, 20, 20, 20];
-const extremeShares = [4, 8, 12, 22, 54];
 const barColors = ["#8ab4ff", "#67c9c0", "#f3bb6b", "#f0915e", "#d45f83"];
+const LORENZ_CHART = {
+  width: 560,
+  height: 560,
+  margin: { top: 34, right: 34, bottom: 76, left: 76 },
+} as const;
 
-function buildShares(inequalityLevel: number): number[] {
-  const ratio = clamp(inequalityLevel, 0, 100) / 100;
-  return equalShares.map((share, index) => share + (extremeShares[index] - share) * ratio);
+function inequalityExponent(inequalityLevel: number): number {
+  return 1 + (clamp(inequalityLevel, 0, 100) / 100) * 1.72;
 }
 
-function normalizeShares(values: number[]): number[] {
-  const total = values.reduce((sum, value) => sum + Math.max(0, value), 0);
-  if (total === 0) {
-    return [...equalShares];
-  }
-  return values.map((value) => (Math.max(0, value) / total) * 100);
+function buildLorenzCumulativeFromExponent(exponent: number): number[] {
+  const safeExponent = Math.max(1, exponent);
+  return [0, 20, 40, 60, 80, 100].map((populationShare) => {
+    if (populationShare === 0) {
+      return 0;
+    }
+    return 100 * (populationShare / 100) ** safeExponent;
+  });
 }
 
-function cumulativeShares(shares: number[]): number[] {
-  const values = [0];
-  let running = 0;
-  for (const share of shares) {
-    running += share;
-    values.push(running);
-  }
-  return values;
+function buildSharesFromCumulative(cumulative: number[]): number[] {
+  return cumulative.slice(1).map((value, index) => value - cumulative[index]);
+}
+
+function buildPretaxCumulative(inequalityLevel: number): number[] {
+  return buildLorenzCumulativeFromExponent(inequalityExponent(inequalityLevel));
+}
+
+function buildPolicyCumulative({
+  pretaxExponent,
+  useProgressiveTax,
+  transferLevel,
+}: {
+  pretaxExponent: number;
+  useProgressiveTax: boolean;
+  transferLevel: number;
+}): {
+  taxBaseExponent: number;
+  subsidyExponent: number;
+  taxBaseCumulative: number[];
+  subsidyCumulative: number[];
+} {
+  const taxBaseExponent = useProgressiveTax ? 1 + (pretaxExponent - 1) * 0.58 : pretaxExponent;
+  const subsidyRatio = clamp(transferLevel, 0, 100) / 100;
+  const subsidyExponent = 1 + (taxBaseExponent - 1) * (1 - subsidyRatio);
+
+  return {
+    taxBaseExponent,
+    subsidyExponent,
+    taxBaseCumulative: buildLorenzCumulativeFromExponent(taxBaseExponent),
+    subsidyCumulative: buildLorenzCumulativeFromExponent(subsidyExponent),
+  };
 }
 
 function lorenzValueAt(cumulative: number[], populationPercent: number): number {
@@ -132,15 +150,21 @@ function lorenzValueAt(cumulative: number[], populationPercent: number): number 
   return segmentStartY + (segmentEndY - segmentStartY) * ratio;
 }
 
-function buildLorenzPoints(
-  cumulative: number[],
+function buildLorenzCurvePoints(
+  exponent: number,
   xScale: (value: number) => number,
   yScale: (value: number) => number,
 ): Point[] {
-  return cumulative.map((incomeShare, index) => ({
-    x: xScale(index * 20),
-    y: yScale(incomeShare),
-  }));
+  const safeExponent = Math.max(1, exponent);
+  return Array.from({ length: 51 }, (_, index) => {
+    const populationShare = index * 2;
+    const incomeShare = populationShare === 0 ? 0 : 100 * (populationShare / 100) ** safeExponent;
+
+    return {
+      x: xScale(populationShare),
+      y: yScale(incomeShare),
+    };
+  });
 }
 
 function buildEqualityPoints(
@@ -154,7 +178,7 @@ function buildEqualityPoints(
 }
 
 function buildLorenzArea(
-  cumulative: number[],
+  lorenzPoints: Point[],
   xScale: (value: number) => number,
   yScale: (value: number) => number,
 ): Point[] {
@@ -162,10 +186,7 @@ function buildLorenzArea(
     x: xScale(value),
     y: yScale(value),
   }));
-  const bottom = cumulative.map((incomeShare, index) => ({
-    x: xScale(index * 20),
-    y: yScale(incomeShare),
-  }));
+  const bottom = [...lorenzPoints];
 
   return [...top, ...bottom.reverse()];
 }
@@ -184,26 +205,12 @@ function lorenzGapArea(cumulative: number[]): number {
   return area;
 }
 
-function buildPostPolicyShares(
-  pretaxShares: number[],
-  policyType: PolicyType,
-  transferLevel: number,
-): number[] {
-  const taxRateMap: Record<PolicyType, number[]> = {
-    none: [0, 0, 0, 0, 0],
-    progressive: [0.02, 0.05, 0.1, 0.16, 0.24],
-    proportional: [0.1, 0.1, 0.1, 0.1, 0.1],
-    regressive: [0.18, 0.14, 0.1, 0.06, 0.02],
-  };
+function giniCoefficientFromExponent(exponent: number): number {
+  const safeExponent = Math.max(1, exponent);
+  const equalityTriangleArea = 0.5 * 100 * 100;
+  const lorenzCurveArea = 10000 / (safeExponent + 1);
 
-  const transferWeights = [0.44, 0.28, 0.16, 0.08, 0.04];
-  const taxRates = taxRateMap[policyType];
-  const afterTax = pretaxShares.map((share, index) => share * (1 - taxRates[index]));
-  const taxPool = pretaxShares.reduce((sum, share, index) => sum + share * taxRates[index], 0);
-  const transferPool = policyType === "none" ? 0 : taxPool * (clamp(transferLevel, 0, 100) / 100);
-  const afterTransfer = afterTax.map((income, index) => income + transferPool * transferWeights[index]);
-
-  return normalizeShares(afterTransfer);
+  return (equalityTriangleArea - lorenzCurveArea) / equalityTriangleArea;
 }
 
 function formatSigned(value: number): string {
@@ -265,16 +272,21 @@ export default function InequalityPovertyPage() {
   const [step, setStep] = useState<LessonStep>(baseline.step);
   const [inequalityLevel, setInequalityLevel] = useState<number>(baseline.inequalityLevel);
   const [populationCursor, setPopulationCursor] = useState<number>(baseline.populationCursor);
-  const [policyType, setPolicyType] = useState<PolicyType>(baseline.policyType);
+  const [useProgressiveTax, setUseProgressiveTax] = useState<boolean>(baseline.useProgressiveTax);
   const [transferLevel, setTransferLevel] = useState<number>(baseline.transferLevel);
   const [hoveredMetric, setHoveredMetric] = useState<MetricKey | null>(null);
 
   const activeStep = lessonSteps.find((item) => item.id === step) ?? lessonSteps[0];
 
-  const pretaxShares = buildShares(inequalityLevel);
-  const pretaxCumulative = cumulativeShares(pretaxShares);
-  const postPolicyShares = buildPostPolicyShares(pretaxShares, policyType, transferLevel);
-  const postPolicyCumulative = cumulativeShares(postPolicyShares);
+  const pretaxExponent = inequalityExponent(inequalityLevel);
+  const pretaxCumulative = buildPretaxCumulative(inequalityLevel);
+  const pretaxShares = buildSharesFromCumulative(pretaxCumulative);
+  const { taxBaseExponent, subsidyExponent, taxBaseCumulative, subsidyCumulative } = buildPolicyCumulative({
+    pretaxExponent,
+    useProgressiveTax,
+    transferLevel,
+  });
+  const subsidyShares = buildSharesFromCumulative(subsidyCumulative);
 
   const bottomShare = pretaxShares[0];
   const topShare = pretaxShares[4];
@@ -284,23 +296,21 @@ export default function InequalityPovertyPage() {
   const idealIncomeShare = lorenzCursor;
   const actualIncomeShare = lorenzValueAt(pretaxCumulative, lorenzCursor);
   const inequalityGap = idealIncomeShare - actualIncomeShare;
+  const giniCoefficient = giniCoefficientFromExponent(pretaxExponent);
 
-  const bottomChange = postPolicyShares[0] - pretaxShares[0];
-  const topChange = postPolicyShares[4] - pretaxShares[4];
+  const bottomChange = subsidyShares[0] - pretaxShares[0];
+  const topChange = subsidyShares[4] - pretaxShares[4];
   const pretaxGapArea = lorenzGapArea(pretaxCumulative);
-  const postPolicyGapArea = lorenzGapArea(postPolicyCumulative);
+  const subsidyGapArea = lorenzGapArea(subsidyCumulative);
   const policyEffect =
-    Math.abs(postPolicyGapArea - pretaxGapArea) < 6
-      ? "维持分配结构不变 (Neutral)"
-      : postPolicyGapArea < pretaxGapArea
-        ? "缩小贫富差距 (More Equal)"
-        : "扩大贫富差距 (Less Equal)";
+    subsidyGapArea < pretaxGapArea ? "缩小贫富差距 (More Equal)" : "维持分配结构不变 (Neutral)";
 
-  const lorenzScales = getChartScales({ xMax: 100, yMax: 100 });
+  const lorenzScales = getChartScales({ xMax: 100, yMax: 100, equalRatio: true, chart: LORENZ_CHART });
   const equalityPoints = buildEqualityPoints(lorenzScales.xScale, lorenzScales.yScale);
-  const lorenzPoints = buildLorenzPoints(pretaxCumulative, lorenzScales.xScale, lorenzScales.yScale);
-  const lorenzArea = buildLorenzArea(pretaxCumulative, lorenzScales.xScale, lorenzScales.yScale);
-  const postPolicyPoints = buildLorenzPoints(postPolicyCumulative, lorenzScales.xScale, lorenzScales.yScale);
+  const lorenzPoints = buildLorenzCurvePoints(pretaxExponent, lorenzScales.xScale, lorenzScales.yScale);
+  const lorenzArea = buildLorenzArea(lorenzPoints, lorenzScales.xScale, lorenzScales.yScale);
+  const taxBasePoints = buildLorenzCurvePoints(taxBaseExponent, lorenzScales.xScale, lorenzScales.yScale);
+  const subsidyPoints = buildLorenzCurvePoints(subsidyExponent, lorenzScales.xScale, lorenzScales.yScale);
 
   const barScales = getChartScales({ xMax: 5, yMax: 60 });
   const bandWidth = barScales.plotWidth / 5;
@@ -311,24 +321,16 @@ export default function InequalityPovertyPage() {
   const q1Top = barScales.yScale(bottomShare);
   const q5Top = barScales.yScale(topShare);
 
-  const policyCurveColor =
-    policyType === "progressive"
-      ? "rgba(22,163,74,0.96)"
-      : policyType === "proportional"
-        ? "rgba(59,130,246,0.92)"
-        : policyType === "regressive"
-          ? "rgba(225,29,72,0.94)"
-          : "rgba(117,126,140,0.94)";
+  const taxCurveColor = "rgba(37,99,235,0.96)";
+  const policyCurveColor = "rgba(22,163,74,0.96)";
 
   const policyStatus =
     policyEffect === "缩小贫富差距 (More Equal)"
       ? statusPill("good", "More Equal")
-      : policyEffect === "扩大贫富差距 (Less Equal)"
-        ? statusPill("loss", "Less Equal")
-        : statusPill("warn", "Neutral");
+      : statusPill("warn", "Neutral");
 
   const metrics =
-    step === "shares" ? (
+    step === "distribution" ? (
       <>
         <MetricCard
           metricKey="shares-bottom"
@@ -356,9 +358,6 @@ export default function InequalityPovertyPage() {
         >
           <div className="mt-2">{statusPill(concentrationMultiple > 3 ? "loss" : "warn", "顶层 / 底层 对比")}</div>
         </MetricCard>
-      </>
-    ) : step === "lorenz" ? (
-      <>
         <MetricCard
           metricKey="lorenz-population"
           hoveredMetric={hoveredMetric}
@@ -393,6 +392,16 @@ export default function InequalityPovertyPage() {
         >
           <div className="mt-2">{statusPill(inequalityGap > 20 ? "loss" : "warn", "理想 - 实际")}</div>
         </MetricCard>
+        <MetricCard
+          metricKey="lorenz-gini"
+          hoveredMetric={hoveredMetric}
+          setHoveredMetric={setHoveredMetric}
+          label="基尼系数"
+          value={round(giniCoefficient, 3).toFixed(3)}
+          accentClassName="text-orange-700"
+        >
+          <div className="mt-2">{statusPill(giniCoefficient > 0.35 ? "loss" : "warn", "黄色面积 / 灰线三角形")}</div>
+        </MetricCard>
       </>
     ) : (
       <>
@@ -401,23 +410,13 @@ export default function InequalityPovertyPage() {
           hoveredMetric={hoveredMetric}
           setHoveredMetric={setHoveredMetric}
           label="政策类型判定"
-          value={
-            policyType === "progressive"
-              ? "累进税 Progressive"
-              : policyType === "proportional"
-                ? "比例税 Proportional"
-                : policyType === "regressive"
-                  ? "累退税 Regressive"
-                  : "无干预 None"
-          }
+          value={useProgressiveTax ? "使用累进税" : "未使用累进税"}
           accentClassName="text-slate-700"
         >
           <div className="mt-2">
-            {policyType === "progressive"
-              ? statusPill("good", "高收入群体适用更高税率")
-              : policyType === "regressive"
-                ? statusPill("loss", "低收入群体负担更重")
-                : statusPill("warn", "相对份额变化有限")}
+            {useProgressiveTax
+              ? statusPill("good", "蓝线为税后 Lorenz")
+              : statusPill("warn", "蓝线关闭，仅保留税前基准")}
           </div>
         </MetricCard>
         <MetricCard
@@ -472,7 +471,7 @@ export default function InequalityPovertyPage() {
       </header>
 
       <section className={`${surfaceClass} mb-5 rounded-[24px] px-5 py-5 sm:px-6`}>
-        <div className="grid gap-3 lg:grid-cols-3">
+        <div className="grid gap-3 lg:grid-cols-2">
           {lessonSteps.map((item) => {
             const active = step === item.id;
             return (
@@ -500,52 +499,53 @@ export default function InequalityPovertyPage() {
 
       <main className="grid gap-5 xl:grid-cols-[320px_minmax(0,1fr)]">
         <aside className={`${surfaceClass} rounded-[24px] p-6`}>
-          {step === "shares" ? (
-            <label className={labelStackClass}>
-              <span className="font-bold">市场不平等程度</span>
-              <input
-                type="range"
-                min="0"
-                max="100"
-                step="1"
-                value={inequalityLevel}
-                onChange={(event) => setInequalityLevel(Number(event.target.value))}
-                className={rangeClass}
-              />
-              <strong className="text-[var(--accent)]">{inequalityLevel}</strong>
-            </label>
-          ) : step === "lorenz" ? (
-            <label className={labelStackClass}>
-              <span className="font-bold">累计人口游标</span>
-              <input
-                type="range"
-                min="0"
-                max="100"
-                step="1"
-                value={populationCursor}
-                onChange={(event) => setPopulationCursor(Number(event.target.value))}
-                className={rangeClass}
-              />
-              <strong className="text-[var(--accent)]">{populationCursor}%</strong>
-            </label>
-          ) : (
+          {step === "distribution" ? (
             <>
               <label className={labelStackClass}>
-                <span className="font-bold">税收系统类型</span>
-                <select
-                  value={policyType}
-                  onChange={(event) => setPolicyType(event.target.value as PolicyType)}
-                  className={inputClass}
-                >
-                  <option value="none">无干预</option>
-                  <option value="progressive">累进税制 Progressive</option>
-                  <option value="proportional">比例税制 Proportional</option>
-                  <option value="regressive">累退税制 Regressive</option>
-                </select>
+                <span className="font-bold">市场不平等程度</span>
+                <input
+                  type="range"
+                  min="0"
+                  max="100"
+                  step="1"
+                  value={inequalityLevel}
+                  onChange={(event) => setInequalityLevel(Number(event.target.value))}
+                  className={rangeClass}
+                />
+                <strong className="text-[var(--accent)]">{inequalityLevel}</strong>
               </label>
 
               <label className={labelStackClass}>
-                <span className="font-bold">转移支付力度 (福利补助)</span>
+                <span className="font-bold">累计人口游标</span>
+                <input
+                  type="range"
+                  min="0"
+                  max="100"
+                  step="1"
+                  value={populationCursor}
+                  onChange={(event) => setPopulationCursor(Number(event.target.value))}
+                  className={rangeClass}
+                />
+                <strong className="text-[var(--accent)]">{populationCursor}%</strong>
+              </label>
+            </>
+          ) : (
+            <>
+              <label className={labelStackClass}>
+                <span className="font-bold">是否使用累进税</span>
+                <span className="flex items-center gap-3 rounded-2xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-semibold text-blue-800">
+                  <input
+                    type="checkbox"
+                    checked={useProgressiveTax}
+                    onChange={(event) => setUseProgressiveTax(event.target.checked)}
+                    className="h-5 w-5 accent-blue-600"
+                  />
+                  {useProgressiveTax ? "使用：显示蓝色税后线" : "不使用：不显示蓝色税后线"}
+                </span>
+              </label>
+
+              <label className={labelStackClass}>
+                <span className="font-bold">政府补助力度</span>
                 <input
                   type="range"
                   min="0"
@@ -564,12 +564,11 @@ export default function InequalityPovertyPage() {
             type="button"
             onClick={() => {
               setHoveredMetric(null);
-              if (step === "shares") {
+              if (step === "distribution") {
                 setInequalityLevel(baseline.inequalityLevel);
-              } else if (step === "lorenz") {
                 setPopulationCursor(baseline.populationCursor);
               } else {
-                setPolicyType(baseline.policyType);
+                setUseProgressiveTax(baseline.useProgressiveTax);
                 setTransferLevel(baseline.transferLevel);
               }
             }}
@@ -587,9 +586,10 @@ export default function InequalityPovertyPage() {
             <p className="mt-2 max-w-4xl text-base leading-7 text-[var(--muted)]">{activeStep.chartSubtitle}</p>
           </div>
 
-          <div className="rounded-[24px] border border-[var(--line)] bg-white/75 p-3 sm:p-4">
-            {step === "shares" ? (
-              <svg viewBox={`0 0 ${CHART.width} ${CHART.height}`} className={chartSvgClass} role="img">
+          {step === "distribution" ? (
+            <div className="grid gap-4 2xl:grid-cols-2">
+              <div className="rounded-[24px] border border-[var(--line)] bg-white/75 p-3 sm:p-4">
+                <svg viewBox={`0 0 ${CHART.width} ${CHART.height}`} className={chartSvgClass} role="img">
                 {Array.from({ length: 7 }, (_, index) => index * 10).map((value) => (
                   <g key={`shares-grid-${value}`}>
                     <line
@@ -700,9 +700,95 @@ export default function InequalityPovertyPage() {
                 >
                   占总收入的百分比 (%)
                 </text>
-              </svg>
-            ) : (
-              <svg viewBox={`0 0 ${CHART.width} ${CHART.height}`} className={chartSvgClass} role="img">
+                </svg>
+              </div>
+
+              <div className="rounded-[24px] border border-[var(--line)] bg-white/75 p-3 sm:p-4">
+                <svg viewBox={`0 0 ${LORENZ_CHART.width} ${LORENZ_CHART.height}`} className={chartSvgClass} role="img">
+                  <ChartFrame
+                    xMax={100}
+                    yMax={100}
+                    xLabel="累计人口百分比 (Cumulative % of Population)"
+                    yLabel="累计收入百分比 (Cumulative % of Income)"
+                    equalRatio
+                    chart={LORENZ_CHART}
+                  />
+
+                  <path
+                    d={areaPointsToPath(lorenzArea)}
+                    fill="rgba(251,146,60,0.16)"
+                    className={hoveredMetric === "lorenz-gap" || hoveredMetric === "lorenz-gini" ? "animate-pulse" : ""}
+                  />
+
+                  <path
+                    d={linePointsToPath(equalityPoints)}
+                    className={`${curveClass} ${
+                      hoveredMetric === "lorenz-ideal" || hoveredMetric === "lorenz-gini" ? "stroke-[5]" : ""
+                    }`}
+                    stroke="rgba(148,163,184,0.95)"
+                  />
+
+                  <path
+                    d={linePointsToPath(lorenzPoints)}
+                    className={`${curveClass} ${
+                      hoveredMetric === "lorenz-actual" || hoveredMetric === "lorenz-gap" || hoveredMetric === "lorenz-gini"
+                        ? "stroke-[5]"
+                        : ""
+                    }`}
+                    stroke="rgba(245,158,11,0.96)"
+                  />
+
+                  <line
+                    x1={lorenzScales.xScale(lorenzCursor)}
+                    y1={lorenzScales.yScale(0)}
+                    x2={lorenzScales.xScale(lorenzCursor)}
+                    y2={lorenzScales.yScale(idealIncomeShare)}
+                    className={`${dashedClass} [stroke:#94a3b8] ${
+                      hoveredMetric === "lorenz-population" || hoveredMetric === "lorenz-ideal" ? "[stroke-width:4]" : "[stroke-width:3]"
+                    }`}
+                  />
+                  <line
+                    x1={lorenzScales.xScale(lorenzCursor)}
+                    y1={lorenzScales.yScale(actualIncomeShare)}
+                    x2={lorenzScales.xScale(lorenzCursor)}
+                    y2={lorenzScales.yScale(idealIncomeShare)}
+                    className={`[stroke:#ef4444] ${hoveredMetric === "lorenz-gap" ? "[stroke-width:6]" : "[stroke-width:4]"}`}
+                  />
+                  <circle
+                    cx={lorenzScales.xScale(lorenzCursor)}
+                    cy={lorenzScales.yScale(idealIncomeShare)}
+                    r="7"
+                    fill="rgba(148,163,184,0.98)"
+                    className={markerStrokeClass}
+                  />
+                  <circle
+                    cx={lorenzScales.xScale(lorenzCursor)}
+                    cy={lorenzScales.yScale(actualIncomeShare)}
+                    r="7"
+                    fill="rgba(245,158,11,0.96)"
+                    className={markerStrokeClass}
+                  />
+                  <text x={lorenzScales.xScale(lorenzCursor) + 10} y={lorenzScales.yScale(idealIncomeShare) - 8} className={chartSmallLabelClass}>
+                    理想
+                  </text>
+                  <text x={lorenzScales.xScale(lorenzCursor) + 10} y={lorenzScales.yScale(actualIncomeShare) + 18} className={chartSmallLabelClass}>
+                    实际
+                  </text>
+                  <text x={lorenzScales.xScale(74)} y={lorenzScales.yScale(92)} className={chartLabelClass}>
+                    Line of Perfect Equality
+                  </text>
+                  <text x={lorenzScales.xScale(58)} y={lorenzScales.yScale(42)} className={chartLabelClass}>
+                    Lorenz Curve
+                  </text>
+                  <text x={lorenzScales.xScale(10)} y={lorenzScales.yScale(84)} className={chartLabelClass} fill="rgba(194,65,12,0.96)">
+                    {`Gini = ${round(giniCoefficient, 3).toFixed(3)}`}
+                  </text>
+                </svg>
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-[24px] border border-[var(--line)] bg-white/75 p-3 sm:p-4">
+              <svg viewBox={`0 0 ${LORENZ_CHART.width} ${LORENZ_CHART.height}`} className={chartSvgClass} role="img">
                 <defs>
                   <marker
                     id="policy-arrow"
@@ -722,15 +808,9 @@ export default function InequalityPovertyPage() {
                   yMax={100}
                   xLabel="累计人口百分比 (Cumulative % of Population)"
                   yLabel="累计收入百分比 (Cumulative % of Income)"
+                  equalRatio
+                  chart={LORENZ_CHART}
                 />
-
-                {step === "lorenz" ? (
-                  <path
-                    d={areaPointsToPath(lorenzArea)}
-                    fill="rgba(251,146,60,0.16)"
-                    className={hoveredMetric === "lorenz-gap" ? "animate-pulse" : ""}
-                  />
-                ) : null}
 
                 <path
                   d={linePointsToPath(equalityPoints)}
@@ -746,70 +826,21 @@ export default function InequalityPovertyPage() {
                   stroke="rgba(245,158,11,0.96)"
                 />
 
-                {step === "lorenz" ? (
-                  <>
-                    <line
-                      x1={lorenzScales.xScale(lorenzCursor)}
-                      y1={CHART.height - CHART.margin.bottom}
-                      x2={lorenzScales.xScale(lorenzCursor)}
-                      y2={lorenzScales.yScale(idealIncomeShare)}
-                      className={`${dashedClass} [stroke:#94a3b8] ${
-                        hoveredMetric === "lorenz-population" || hoveredMetric === "lorenz-ideal" ? "[stroke-width:4]" : "[stroke-width:3]"
-                      }`}
-                    />
-                    <line
-                      x1={lorenzScales.xScale(lorenzCursor)}
-                      y1={lorenzScales.yScale(actualIncomeShare)}
-                      x2={lorenzScales.xScale(lorenzCursor)}
-                      y2={lorenzScales.yScale(idealIncomeShare)}
-                      className={`[stroke:#ef4444] ${
-                        hoveredMetric === "lorenz-gap" ? "[stroke-width:6]" : "[stroke-width:4]"
-                      }`}
-                    />
-                    <circle
-                      cx={lorenzScales.xScale(lorenzCursor)}
-                      cy={lorenzScales.yScale(idealIncomeShare)}
-                      r="7"
-                      fill="rgba(148,163,184,0.98)"
-                      className={markerStrokeClass}
-                    />
-                    <circle
-                      cx={lorenzScales.xScale(lorenzCursor)}
-                      cy={lorenzScales.yScale(actualIncomeShare)}
-                      r="7"
-                      fill="rgba(245,158,11,0.96)"
-                      className={markerStrokeClass}
-                    />
-                    <text
-                      x={lorenzScales.xScale(lorenzCursor) + 10}
-                      y={lorenzScales.yScale(idealIncomeShare) - 8}
-                      className={chartSmallLabelClass}
-                    >
-                      理想
-                    </text>
-                    <text
-                      x={lorenzScales.xScale(lorenzCursor) + 10}
-                      y={lorenzScales.yScale(actualIncomeShare) + 18}
-                      className={chartSmallLabelClass}
-                    >
-                      实际
-                    </text>
-                    <text x={lorenzScales.xScale(74)} y={lorenzScales.yScale(92)} className={chartLabelClass}>
-                      Line of Perfect Equality
-                    </text>
-                    <text x={lorenzScales.xScale(58)} y={lorenzScales.yScale(42)} className={chartLabelClass}>
-                      Lorenz Curve
-                    </text>
-                  </>
-                ) : (
-                  <>
+                <>
                     <path
                       d={linePointsToPath(lorenzPoints)}
                       className={`${curveClass} ${dashedClass}`}
-                      stroke="rgba(148,163,184,0.88)"
+                      stroke="rgba(245,158,11,0.82)"
                     />
+                    {useProgressiveTax ? (
+                      <path
+                        d={linePointsToPath(taxBasePoints)}
+                        className={`${curveClass} ${hoveredMetric === "policy-type" ? "stroke-[5]" : ""}`}
+                        stroke={taxCurveColor}
+                      />
+                    ) : null}
                     <path
-                      d={linePointsToPath(postPolicyPoints)}
+                      d={linePointsToPath(subsidyPoints)}
                       className={`${curveClass} ${
                         hoveredMetric === "policy-type" || hoveredMetric === "policy-effect" ? "stroke-[5]" : ""
                       }`}
@@ -817,8 +848,8 @@ export default function InequalityPovertyPage() {
                     />
 
                     {[20, 40, 60, 80].map((value) => {
-                      const beforeY = lorenzValueAt(pretaxCumulative, value);
-                      const afterY = lorenzValueAt(postPolicyCumulative, value);
+                      const beforeY = lorenzValueAt(taxBaseCumulative, value);
+                      const afterY = lorenzValueAt(subsidyCumulative, value);
                       const significant = Math.abs(afterY - beforeY) > 0.8;
                       if (!significant) {
                         return null;
@@ -845,12 +876,12 @@ export default function InequalityPovertyPage() {
                           x1={lorenzScales.xScale(20)}
                           y1={lorenzScales.yScale(pretaxCumulative[1])}
                           x2={lorenzScales.xScale(20)}
-                          y2={lorenzScales.yScale(postPolicyCumulative[1])}
+                          y2={lorenzScales.yScale(subsidyCumulative[1])}
                           className="[stroke:#16a34a] [stroke-width:5]"
                         />
                         <circle
                           cx={lorenzScales.xScale(20)}
-                          cy={lorenzScales.yScale(postPolicyCumulative[1])}
+                          cy={lorenzScales.yScale(subsidyCumulative[1])}
                           r="7"
                           fill={policyCurveColor}
                           className={markerStrokeClass}
@@ -864,12 +895,12 @@ export default function InequalityPovertyPage() {
                           x1={lorenzScales.xScale(80)}
                           y1={lorenzScales.yScale(pretaxCumulative[4])}
                           x2={lorenzScales.xScale(80)}
-                          y2={lorenzScales.yScale(postPolicyCumulative[4])}
+                          y2={lorenzScales.yScale(subsidyCumulative[4])}
                           className="[stroke:#e11d48] [stroke-width:5]"
                         />
                         <circle
                           cx={lorenzScales.xScale(80)}
-                          cy={lorenzScales.yScale(postPolicyCumulative[4])}
+                          cy={lorenzScales.yScale(subsidyCumulative[4])}
                           r="7"
                           fill={policyCurveColor}
                           className={markerStrokeClass}
@@ -880,14 +911,18 @@ export default function InequalityPovertyPage() {
                     <text x={lorenzScales.xScale(60)} y={lorenzScales.yScale(34)} className={chartLabelClass}>
                       税前 Lorenz
                     </text>
-                    <text x={lorenzScales.xScale(52)} y={lorenzScales.yScale(58)} className={chartLabelClass}>
-                      税后 / 转移后
+                    {useProgressiveTax ? (
+                      <text x={lorenzScales.xScale(48)} y={lorenzScales.yScale(57)} className={chartLabelClass} fill={taxCurveColor}>
+                        蓝色：税后
+                      </text>
+                    ) : null}
+                    <text x={lorenzScales.xScale(52)} y={lorenzScales.yScale(68)} className={chartLabelClass} fill={policyCurveColor}>
+                      绿色：政府补助后
                     </text>
-                  </>
-                )}
+                </>
               </svg>
-            )}
-          </div>
+            </div>
+          )}
 
           <div className="mt-5 grid gap-3 md:grid-cols-2 xl:grid-cols-4">{metrics}</div>
         </section>

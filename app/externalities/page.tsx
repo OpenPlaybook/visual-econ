@@ -35,6 +35,7 @@ import {
   supplyCurveClass,
   consumerAreaClass,
 } from "../../components/ui-classes";
+import { ButtonGroup } from "../../components/button-group";
 
 type LessonStep = "market" | "failure" | "policy";
 type Scenario =
@@ -246,19 +247,13 @@ export default function ExternalitiesPage() {
       ? mpcIntercept + (meta.sign === "negative" ? gap : -gap)
       : mpcIntercept;
 
-  const adjustedMpbIntercept =
-    showPolicy && meta.domain === "consumption" ? mpbIntercept + policy : mpbIntercept;
-  const adjustedMpcIntercept =
-    showPolicy && meta.domain === "production" ? mpcIntercept - policy : mpcIntercept;
+  const adjustedMpcIntercept = showPolicy ? mpcIntercept - policy : mpcIntercept;
 
   const marketEq = solve(mpbIntercept, params.demandSlope, mpcIntercept, params.supplySlope);
   const socialEq = solve(msbIntercept, params.demandSlope, mscIntercept, params.supplySlope);
-  const currentEq =
-    showPolicy && meta.domain === "production"
-      ? solve(mpbIntercept, params.demandSlope, adjustedMpcIntercept, params.supplySlope)
-      : showPolicy && meta.domain === "consumption"
-        ? solve(adjustedMpbIntercept, params.demandSlope, mpcIntercept, params.supplySlope)
-        : marketEq;
+  const currentEq = showPolicy
+    ? solve(mpbIntercept, params.demandSlope, adjustedMpcIntercept, params.supplySlope)
+    : marketEq;
 
   const currentSocialBenefit = lineDown(msbIntercept, params.demandSlope, currentEq.q);
   const currentSocialCost = lineUp(mscIntercept, params.supplySlope, currentEq.q);
@@ -293,26 +288,14 @@ export default function ExternalitiesPage() {
 
   if (showPolicy && policy !== 0) {
     governmentValue = policyMagnitude * currentEq.q;
-    if (meta.domain === "production") {
-      if (policy < 0) {
-        consumersPay = currentEq.p;
-        firmsReceive = currentEq.p - policyMagnitude;
-        governmentLabel = "政府税收收入";
-      } else {
-        consumersPay = currentEq.p;
-        firmsReceive = currentEq.p + policyMagnitude;
-        governmentLabel = "政府补贴支出";
-      }
+    if (policy < 0) {
+      consumersPay = currentEq.p;
+      firmsReceive = currentEq.p - policyMagnitude;
+      governmentLabel = "政府税收收入";
     } else {
-      if (policy < 0) {
-        consumersPay = currentEq.p + policyMagnitude;
-        firmsReceive = currentEq.p;
-        governmentLabel = "政府税收收入";
-      } else {
-        consumersPay = currentEq.p - policyMagnitude;
-        firmsReceive = currentEq.p;
-        governmentLabel = "政府补贴支出";
-      }
+      consumersPay = currentEq.p;
+      firmsReceive = currentEq.p + policyMagnitude;
+      governmentLabel = "政府补贴支出";
     }
   }
 
@@ -338,9 +321,7 @@ export default function ExternalitiesPage() {
     yScale,
   );
   const adjustedPrivateLine = buildLinePoints(
-    meta.domain === "production"
-      ? (q) => lineUp(adjustedMpcIntercept, params.supplySlope, q)
-      : (q) => lineDown(adjustedMpbIntercept, params.demandSlope, q),
+    (q) => lineUp(adjustedMpcIntercept, params.supplySlope, q),
     xScale,
     yScale,
   );
@@ -566,21 +547,18 @@ export default function ExternalitiesPage() {
             <>
               <label className={labelStackClass}>
                 <span className="font-bold">外部性类型</span>
-                <select
+                <ButtonGroup<Scenario>
                   value={scenario}
-                  onChange={(event) => {
+                  onChange={(next) => {
                     setHoveredMetric(null);
-                    setScenario(event.target.value as Scenario);
+                    setScenario(next);
                     setPolicy(0);
                   }}
-                  className={inputClass}
-                >
-                  {Object.entries(scenarioMeta).map(([value, item]) => (
-                    <option key={value} value={value}>
-                      {item.label}
-                    </option>
-                  ))}
-                </select>
+                  options={Object.entries(scenarioMeta).map(([value, item]) => ({
+                    value: value as Scenario,
+                    label: item.label,
+                  }))}
+                />
               </label>
 
               <label className={labelStackClass}>
@@ -799,21 +777,11 @@ export default function ExternalitiesPage() {
           ) : null}
           {showPolicy && policy !== 0 ? (
             <text
-              x={meta.domain === "production" ? xScale(52) : xScale(14)}
-              y={
-                meta.domain === "production"
-                  ? yScale(lineUp(adjustedMpcIntercept, params.supplySlope, 52) - 10)
-                  : yScale(lineDown(adjustedMpbIntercept, params.demandSlope, 14) - 10)
-              }
+              x={xScale(52)}
+              y={yScale(lineUp(adjustedMpcIntercept, params.supplySlope, 52) - 10)}
               className={chartSmallLabelClass}
             >
-              {meta.domain === "production"
-                ? policy < 0
-                  ? "MPC + Tax"
-                  : "MPC - Subsidy"
-                : policy < 0
-                  ? "MPB - Tax"
-                  : "MPB + Subsidy"}
+              {policy < 0 ? "MPC + Tax" : "MPC - Subsidy"}
             </text>
           ) : null}
 

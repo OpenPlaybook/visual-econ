@@ -6,7 +6,7 @@
   "description": "Interactive AP Microeconomics visualization lab built with Next.js and Tailwind CSS.",
   "scripts": {
     "dev": "next dev",
-    "build": "next build --webpack",
+    "build": "next build",
     "start": "next start"
   },
   "dependencies": {

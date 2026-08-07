@@ -29,9 +29,10 @@ import {
   rangeClass,
   surfaceClass,
 } from "../../components/ui-classes";
+import { ButtonGroup } from "../../components/button-group";
 
 type LessonStep = "price-taker" | "shutdown" | "long-run";
-type ShutdownView = "none" | "operating-loss" | "shutdown-loss";
+type ShutdownView = "none" | "production-profit-loss" | "shutdown-loss";
 type LongRunState = "profit" | "loss" | "equilibrium";
 type MetricKey =
   | "step1-price"
@@ -66,12 +67,12 @@ const lessonSteps: Array<{
   },
   {
     id: "shutdown",
-    title: "步骤二：短期停业规则",
-    summary: "再比较 P、ATC 与 AVC，判断继续生产还是停业。",
+    title: "步骤二：选择生产时的利润和亏损",
+    summary: "再比较 P、ATC 与 AVC，观察选择生产时的利润或亏损。",
     description:
-      "短期里固定成本已经发生，是否生产要看价格能不能覆盖可变成本。只要价格还高于 AVC，企业就应该继续生产以减少亏损；只有价格跌破最低 AVC，才应立刻停业。",
-    chartTitle: "企业的短期亏损与停业点",
-    chartSubtitle: "下调价格，比较继续生产的亏损和直接停业的亏损，理解固定成本为什么是 sunk cost。",
+      "短期里固定成本已经发生，是否生产要看价格能不能覆盖可变成本。选择生产时，P 高于 ATC 会形成绿色利润矩形，P 低于 ATC 会形成红色亏损矩形；即使价格低于 AVC，也可以看到生产会带来的亏损。",
+    chartTitle: "选择生产时的利润和亏损",
+    chartSubtitle: "调节价格，观察生产选择下的利润或亏损矩形，并用 AVC 判断是否应该停业。",
   },
   {
     id: "long-run",
@@ -89,7 +90,7 @@ const baseline = {
   marketDemand: 70,
   firmQuantity: 14,
   marketPrice: 8,
-  shutdownView: "operating-loss" as ShutdownView,
+  shutdownView: "production-profit-loss" as ShutdownView,
   longRunState: "profit" as LongRunState,
   longRunTime: 0,
 };
@@ -97,13 +98,23 @@ const baseline = {
 const MARKET_X_MAX = 140;
 const MARKET_Y_MAX = 20;
 const FIRM_X_MAX = 20;
-const FIRM_Y_MAX = 18;
+const FIRM_Y_MAX = 20;
 const DEMAND_SLOPE = 0.25;
 const SUPPLY_SLOPE = 0.06;
 const STEP1_SUPPLY_INTERCEPT = 7.5;
 const LONG_RUN_DEMAND_INTERCEPT = 34;
-const LONG_RUN_EQ_SUPPLY_INTERCEPT = 3.62;
+const LONG_RUN_EQ_SUPPLY_INTERCEPT = 3.635;
 const TFC = 40;
+const STEP2_MIN_MARKET_PRICE = 4.4;
+const STEP1_PANEL_BORDER = 1;
+const STEP1_PANEL_PADDING = 16;
+const STEP1_PANEL_HEADER_HEIGHT = 28;
+const STEP1_PANEL_HEADER_GAP = 8;
+const PROFIT_FILL = "rgba(34,197,94,0.2)";
+const PROFIT_STROKE = "rgba(22,163,74,0.88)";
+const LOSS_FILL = "rgba(239,68,68,0.18)";
+const LOSS_STROKE = "rgba(225,29,72,0.88)";
+const PRICE_GUIDE_STROKE = "#facc15";
 
 function demandInterceptFromSlider(value: number): number {
   return 24 + value * 0.2;
@@ -153,11 +164,15 @@ function buildCurve(
   const points: Point[] = [];
 
   for (let value = 0; value <= max; value += step) {
-    points.push({ x: xScale(value), y: yScale(fn(value)) });
+    const y = fn(value);
+    if (Number.isFinite(y)) {
+      points.push({ x: xScale(value), y: yScale(y) });
+    }
   }
 
-  if (points[points.length - 1]?.x !== xScale(max)) {
-    points.push({ x: xScale(max), y: yScale(fn(max)) });
+  const lastY = fn(max);
+  if (points[points.length - 1]?.x !== xScale(max) && Number.isFinite(lastY)) {
+    points.push({ x: xScale(max), y: yScale(lastY) });
   }
 
   return points;
@@ -192,6 +207,14 @@ function statusPill(kind: "good" | "warn" | "loss", text: string) {
       {text}
     </span>
   );
+}
+
+function profitAreaFill(value: number): string {
+  return value >= 0 ? PROFIT_FILL : LOSS_FILL;
+}
+
+function profitAreaStroke(value: number): string {
+  return value >= 0 ? PROFIT_STROKE : LOSS_STROKE;
 }
 
 function MetricCard({
@@ -281,17 +304,27 @@ export default function PerfectCompetitionPage() {
           firmScales.yScale,
         )
       : null;
+  const step1AlignedPriceTop =
+    marketScales.yScale(step1Price) / CHART.height;
+  const step1PanelTopChrome =
+    STEP1_PANEL_BORDER + STEP1_PANEL_PADDING + STEP1_PANEL_HEADER_HEIGHT + STEP1_PANEL_HEADER_GAP;
+  const step1PanelVerticalChrome = step1PanelTopChrome + STEP1_PANEL_PADDING + STEP1_PANEL_BORDER;
+  const step1AlignedPriceTopStyle = `calc(${step1AlignedPriceTop * 100}% + ${
+    step1PanelTopChrome - step1AlignedPriceTop * step1PanelVerticalChrome
+  }px)`;
 
-  const shutdownPrice = marketPriceControl;
+  const shutdownPrice = clamp(marketPriceControl, STEP2_MIN_MARKET_PRICE, 14);
   const breakEvenQ = 12.5;
   const breakEvenPrice = atc(breakEvenQ);
   const shutdownQMarker = 10;
   const shutdownPriceLevel = avc(shutdownQMarker);
   const step2Produces = shutdownPrice >= shutdownPriceLevel;
-  const step2Q = step2Produces ? optimalFirmQuantity(shutdownPrice) : 0;
-  const step2AVC = step2Q > 0 ? avc(step2Q) : shutdownPriceLevel;
-  const step2ATC = step2Q > 0 ? atc(step2Q) : atc(shutdownQMarker);
-  const operatingLoss = step2Produces ? Math.max(0, (step2ATC - shutdownPrice) * step2Q) : 0;
+  const step2OptimalQ = optimalFirmQuantity(shutdownPrice);
+  const step2ProductionQ = step2OptimalQ > 0 ? step2OptimalQ : shutdownQMarker;
+  const step2AVC = avc(step2ProductionQ);
+  const step2ATC = atc(step2ProductionQ);
+  const shutdownLossAFC = step2ATC - step2AVC;
+  const productionProfit = (shutdownPrice - step2ATC) * step2ProductionQ;
   const shutdownLoss = TFC;
   const step2Status =
     shutdownPrice >= breakEvenPrice
@@ -299,12 +332,30 @@ export default function PerfectCompetitionPage() {
       : shutdownPrice >= shutdownPriceLevel
         ? "亏损但继续生产 Loss Minimizing"
         : "停业 Shut Down";
-  const step2LossArea =
-    shutdownView === "operating-loss" && step2Produces
-      ? rectangleArea(0, step2Q, step2ATC, shutdownPrice, firmScales.xScale, firmScales.yScale)
+  const step2PerspectiveArea =
+    shutdownView === "production-profit-loss"
+      ? rectangleArea(
+          0,
+          step2ProductionQ,
+          Math.max(step2ATC, shutdownPrice),
+          Math.min(step2ATC, shutdownPrice),
+          firmScales.xScale,
+          firmScales.yScale,
+        )
       : shutdownView === "shutdown-loss"
-        ? rectangleArea(0, shutdownQMarker, atc(shutdownQMarker), avc(shutdownQMarker), firmScales.xScale, firmScales.yScale)
+        ? rectangleArea(
+            0,
+            step2ProductionQ,
+            step2ATC,
+            step2AVC,
+            firmScales.xScale,
+            firmScales.yScale,
+          )
         : null;
+  const step2PerspectiveFill =
+    shutdownView === "production-profit-loss" ? profitAreaFill(productionProfit) : LOSS_FILL;
+  const step2PerspectiveStroke =
+    shutdownView === "production-profit-loss" ? profitAreaStroke(productionProfit) : LOSS_STROKE;
 
   const longRunStartIntercept =
     longRunState === "profit" ? 7.5 : longRunState === "loss" ? 2 : LONG_RUN_EQ_SUPPLY_INTERCEPT;
@@ -314,7 +365,8 @@ export default function PerfectCompetitionPage() {
   const longRunPrice = equilibriumPrice(LONG_RUN_DEMAND_INTERCEPT, currentSupplyIntercept);
   const longRunFirmQ = optimalFirmQuantity(longRunPrice);
   const longRunATC = longRunFirmQ > 0 ? atc(longRunFirmQ) : 0;
-  const longRunProfit = longRunFirmQ > 0 ? (longRunPrice - longRunATC) * longRunFirmQ : 0;
+  const isSteadyState = longRunState === "equilibrium" || longRunTime === 100;
+  const longRunProfit = isSteadyState ? 0 : (longRunFirmQ > 0 ? (longRunPrice - longRunATC) * longRunFirmQ : 0);
   const trendText =
     longRunState === "equilibrium"
       ? "停止进出 No Entry/Exit"
@@ -357,6 +409,11 @@ export default function PerfectCompetitionPage() {
           firmScales.yScale,
         )
       : null;
+  const step3AlignedPriceTop =
+    marketScales.yScale(longRunPrice) / CHART.height;
+  const step3AlignedPriceTopStyle = `calc(${step3AlignedPriceTop * 100}% + ${
+    step1PanelTopChrome - step3AlignedPriceTop * step1PanelVerticalChrome
+  }px)`;
 
   const metrics =
     step === "price-taker" ? (
@@ -429,15 +486,27 @@ export default function PerfectCompetitionPage() {
           label="停业亏损 Loss if shut down"
           value={round(shutdownLoss, 2).toFixed(2)}
           accentClassName={!step2Produces ? "text-emerald-700" : ""}
-        />
+        >
+          <div className="mt-2 text-xs leading-5 text-[var(--muted)]">
+            q* = {round(step2ProductionQ, 1).toFixed(1)} 时，AFC = ATC - AVC ={" "}
+            {round(shutdownLossAFC, 2).toFixed(2)}
+          </div>
+        </MetricCard>
         <MetricCard
           metricKey="step2-operating"
           hoveredMetric={hoveredMetric}
           setHoveredMetric={setHoveredMetric}
-          label="继续营业亏损 Loss if producing"
-          value={round(operatingLoss, 2).toFixed(2)}
-          accentClassName={step2Produces && shutdownPrice < breakEvenPrice ? "text-emerald-700" : ""}
-        />
+          label="选择生产时利润 / 亏损"
+          value={round(productionProfit, 2).toFixed(2)}
+          accentClassName={productionProfit >= 0 ? "text-emerald-700" : "text-rose-700"}
+        >
+          <div className="mt-2">
+            {statusPill(
+              productionProfit >= 0 ? "good" : "loss",
+              productionProfit >= 0 ? "Profit if producing" : "Loss if producing",
+            )}
+          </div>
+        </MetricCard>
       </>
     ) : (
       <>
@@ -581,42 +650,47 @@ export default function PerfectCompetitionPage() {
                 <span className="font-bold">市场价格设定 Market Price</span>
                 <input
                   type="range"
-                  min="4"
+                  min={STEP2_MIN_MARKET_PRICE}
                   max="14"
                   step="0.1"
-                  value={marketPriceControl}
-                  onChange={(event) => setMarketPriceControl(Number(event.target.value))}
+                  value={shutdownPrice}
+                  onChange={(event) =>
+                    setMarketPriceControl(clamp(Number(event.target.value), STEP2_MIN_MARKET_PRICE, 14))
+                  }
                   className={rangeClass}
                 />
-                <strong className="text-[var(--accent)]">{round(marketPriceControl, 1).toFixed(1)}</strong>
+                <strong className="text-[var(--accent)]">{round(shutdownPrice, 1).toFixed(1)}</strong>
               </label>
 
               <label className={labelStackClass}>
                 <span className="font-bold">辅助计算透视</span>
-                <select
+                <ButtonGroup<ShutdownView>
                   value={shutdownView}
-                  onChange={(event) => setShutdownView(event.target.value as ShutdownView)}
-                  className={inputClass}
-                >
-                  <option value="none">无</option>
-                  <option value="operating-loss">显示继续生产时的亏损</option>
-                  <option value="shutdown-loss">显示停业时的亏损</option>
-                </select>
+                  onChange={(next) => setShutdownView(next as ShutdownView)}
+                  options={[
+                    { value: "none", label: "无" },
+                    { value: "production-profit-loss", label: "选择生产时的利润和亏损" },
+                    { value: "shutdown-loss", label: "显示停业时的亏损" },
+                  ]}
+                />
               </label>
             </>
           ) : (
             <>
               <label className={labelStackClass}>
                 <span className="font-bold">市场初始状态</span>
-                <select
+                <ButtonGroup<LongRunState>
                   value={longRunState}
-                  onChange={(event) => setLongRunState(event.target.value as LongRunState)}
-                  className={inputClass}
-                >
-                  <option value="profit">行业存在经济利润</option>
-                  <option value="loss">行业存在经济亏损</option>
-                  <option value="equilibrium">长期均衡</option>
-                </select>
+                  onChange={(next) => {
+                    setLongRunState(next as LongRunState);
+                    setLongRunTime(0);
+                  }}
+                  options={[
+                { value: "profit", label: "行业存在经济利润" },
+                { value: "loss", label: "行业存在经济亏损" },
+                { value: "equilibrium", label: "长期均衡" },
+              ]}
+                />
               </label>
 
               <label className={labelStackClass}>
@@ -665,9 +739,15 @@ export default function PerfectCompetitionPage() {
           </div>
 
           {step === "price-taker" ? (
-            <div className="grid gap-4 xl:grid-cols-2">
+            <div className="relative grid gap-4 xl:grid-cols-2">
+              <div className="pointer-events-none absolute inset-0 hidden xl:block" aria-hidden="true">
+                <div
+                  className="absolute left-[calc(50%_-_0.5rem)] right-[calc(50%_-_0.5rem)] border-t-4 border-dashed opacity-95"
+                  style={{ top: step1AlignedPriceTopStyle, borderColor: PRICE_GUIDE_STROKE }}
+                />
+              </div>
               <div className="rounded-[24px] border border-[var(--line)] bg-white/75 p-3 sm:p-4">
-                <div className="mb-2 text-sm font-semibold text-[var(--muted)]">市场图 Market</div>
+                <div className="mb-2 flex h-7 items-center text-sm font-semibold text-[var(--muted)]">市场图 Market</div>
                 <svg viewBox={`0 0 ${CHART.width} ${CHART.height}`} className={chartSvgClass} role="img">
                   <ChartFrame xMax={MARKET_X_MAX} yMax={MARKET_Y_MAX} xLabel="市场总量 (Market Q)" yLabel="价格 (Price)" />
                   <path
@@ -686,6 +766,14 @@ export default function PerfectCompetitionPage() {
                     x2={marketScales.xScale(step1MarketQ)}
                     y2={marketScales.yScale(step1Price)}
                     className={`${dashedClass} [stroke:#0f766e] [stroke-width:4]`}
+                  />
+                  <line
+                    x1={marketScales.xScale(step1MarketQ)}
+                    y1={marketScales.yScale(step1Price)}
+                    x2={marketScales.xScale(MARKET_X_MAX)}
+                    y2={marketScales.yScale(step1Price)}
+                    className={`${dashedClass} [stroke-width:4] opacity-95`}
+                    stroke={PRICE_GUIDE_STROKE}
                   />
                   <line
                     x1={marketScales.xScale(step1MarketQ)}
@@ -713,9 +801,9 @@ export default function PerfectCompetitionPage() {
               </div>
 
               <div className="rounded-[24px] border border-[var(--line)] bg-white/75 p-3 sm:p-4">
-                <div className="mb-2 flex items-center justify-between text-sm font-semibold text-[var(--muted)]">
+                <div className="mb-2 flex h-7 items-center justify-between text-sm font-semibold text-[var(--muted)]">
                   <span>企业图 Firm</span>
-                  <span className="rounded-full bg-teal-100 px-3 py-1 text-xs text-teal-700">P = MR = AR = D</span>
+                  <span className="rounded-full bg-amber-100 px-3 py-1 text-xs text-amber-700">MR=D=AR=P</span>
                 </div>
                 <svg viewBox={`0 0 ${CHART.width} ${CHART.height}`} className={chartSvgClass} role="img">
                   <ChartFrame xMax={FIRM_X_MAX} yMax={FIRM_Y_MAX} xLabel="企业产量 (Firm q)" yLabel="价格与成本 (Price/Cost)" />
@@ -723,7 +811,9 @@ export default function PerfectCompetitionPage() {
                   {step1ProfitArea ? (
                     <path
                       d={areaPointsToPath(step1ProfitArea)}
-                      fill={step1Profit >= 0 ? "rgba(34,197,94,0.18)" : "rgba(239,68,68,0.16)"}
+                      fill={profitAreaFill(step1Profit)}
+                      stroke={profitAreaStroke(step1Profit)}
+                      strokeWidth={hoveredMetric === "step1-profit" ? 3 : 2}
                       className={hoveredMetric === "step1-profit" ? "animate-pulse" : ""}
                     />
                   ) : null}
@@ -733,6 +823,14 @@ export default function PerfectCompetitionPage() {
                     d={linePointsToPath(atcCurve)}
                     className={`${curveClass} ${hoveredMetric === "step1-atc" ? "stroke-[5]" : ""}`}
                     stroke="rgba(99,102,241,0.92)"
+                  />
+                  <line
+                    x1="0"
+                    y1={firmScales.yScale(step1Price)}
+                    x2={firmScales.xScale(0)}
+                    y2={firmScales.yScale(step1Price)}
+                    className={`${dashedClass} [stroke-width:4] opacity-95`}
+                    stroke={PRICE_GUIDE_STROKE}
                   />
                   <line
                     x1={firmScales.xScale(0)}
@@ -748,6 +846,15 @@ export default function PerfectCompetitionPage() {
                     y2={firmScales.yScale(step1Price)}
                     className={`${dashedClass} [stroke:#f59e0b] [stroke-width:4]`}
                   />
+                  <circle
+                    cx={firmScales.xScale(step1OptimalQ)}
+                    cy={firmScales.yScale(step1Price)}
+                    r={hoveredMetric === "step1-qstar" ? "22" : "18"}
+                    fill="rgba(245,158,11,0.18)"
+                    stroke="rgba(245,158,11,0.82)"
+                    strokeWidth="2"
+                    className="animate-pulse"
+                  />
                   <line
                     x1={firmScales.xScale(step1CurrentQ)}
                     y1={firmScales.yScale(0)}
@@ -758,7 +865,7 @@ export default function PerfectCompetitionPage() {
                   <circle
                     cx={firmScales.xScale(step1OptimalQ)}
                     cy={firmScales.yScale(step1Price)}
-                    r="8"
+                    r="10"
                     fill="rgba(245,158,11,0.92)"
                     className={markerStrokeClass}
                   />
@@ -775,8 +882,20 @@ export default function PerfectCompetitionPage() {
                   <text x={firmScales.xScale(15)} y={firmScales.yScale(atc(15) + 1.2)} className={chartLabelClass}>
                     ATC
                   </text>
-                  <text x={firmScales.xScale(FIRM_X_MAX - 1)} y={firmScales.yScale(step1Price) - 10} className={chartLabelClass}>
-                    P=MR=D
+                  <text
+                    x={firmScales.xScale(FIRM_X_MAX)}
+                    y={firmScales.yScale(step1Price) - 10}
+                    textAnchor="end"
+                    className={chartLabelClass}
+                  >
+                    MR=D=AR=P
+                  </text>
+                  <text
+                    x={firmScales.xScale(step1OptimalQ) + 12}
+                    y={firmScales.yScale(step1Price) - 18}
+                    className="fill-amber-700 text-[13px] font-bold"
+                  >
+                    MC = MR
                   </text>
                   <text x={firmScales.xScale(step1OptimalQ)} y={firmScales.yScale(0) + 18} textAnchor="middle" className="fill-amber-700 text-[12px] font-semibold">
                     q*
@@ -789,10 +908,12 @@ export default function PerfectCompetitionPage() {
               <svg viewBox={`0 0 ${CHART.width} ${CHART.height}`} className={chartSvgClass} role="img">
                 <ChartFrame xMax={FIRM_X_MAX} yMax={FIRM_Y_MAX} xLabel="企业产量 (Firm q)" yLabel="价格与成本 (Price/Cost)" />
 
-                {step2LossArea ? (
+                {step2PerspectiveArea ? (
                   <path
-                    d={areaPointsToPath(step2LossArea)}
-                    fill="rgba(239,68,68,0.16)"
+                    d={areaPointsToPath(step2PerspectiveArea)}
+                    fill={step2PerspectiveFill}
+                    stroke={step2PerspectiveStroke}
+                    strokeWidth={hoveredMetric === "step2-operating" || hoveredMetric === "step2-shutdown" ? 3 : 2}
                     className={
                       hoveredMetric === "step2-operating" || hoveredMetric === "step2-shutdown" ? "animate-pulse" : ""
                     }
@@ -828,25 +949,79 @@ export default function PerfectCompetitionPage() {
                   y2={firmScales.yScale(shutdownPriceLevel)}
                   className={`${gridLineClass} ${dashedClass}`}
                 />
+                <circle
+                  cx={firmScales.xScale(step2ProductionQ)}
+                  cy={firmScales.yScale(shutdownPrice)}
+                  r={hoveredMetric === "step2-price" ? "22" : "18"}
+                  fill="rgba(245,158,11,0.18)"
+                  stroke="rgba(245,158,11,0.82)"
+                  strokeWidth="2"
+                  className="animate-pulse"
+                />
+                <circle
+                  cx={firmScales.xScale(step2ProductionQ)}
+                  cy={firmScales.yScale(shutdownPrice)}
+                  r="10"
+                  fill="rgba(245,158,11,0.92)"
+                  className={markerStrokeClass}
+                />
 
-                {step2Produces ? (
+                {shutdownView === "shutdown-loss" ? (
                   <>
                     <line
-                      x1={firmScales.xScale(step2Q)}
+                      x1={firmScales.xScale(step2ProductionQ)}
                       y1={firmScales.yScale(0)}
-                      x2={firmScales.xScale(step2Q)}
+                      x2={firmScales.xScale(step2ProductionQ)}
                       y2={firmScales.yScale(step2ATC)}
                       className={`${dashedClass} [stroke:#475569] [stroke-width:3]`}
                     />
+                    <line
+                      x1={firmScales.xScale(step2ProductionQ)}
+                      y1={firmScales.yScale(step2AVC)}
+                      x2={firmScales.xScale(step2ProductionQ)}
+                      y2={firmScales.yScale(step2ATC)}
+                      className={`${hoveredMetric === "step2-shutdown" ? "[stroke-width:7]" : "[stroke-width:5]"} [stroke:#e11d48]`}
+                    />
                     <circle
-                      cx={firmScales.xScale(step2Q)}
+                      cx={firmScales.xScale(step2ProductionQ)}
+                      cy={firmScales.yScale(step2ATC)}
+                      r="7"
+                      fill="rgba(99,102,241,0.92)"
+                      className={markerStrokeClass}
+                    />
+                    <circle
+                      cx={firmScales.xScale(step2ProductionQ)}
+                      cy={firmScales.yScale(step2AVC)}
+                      r="7"
+                      fill="rgba(59,130,246,0.94)"
+                      className={markerStrokeClass}
+                    />
+                    <text
+                      x={firmScales.xScale(step2ProductionQ) + 10}
+                      y={firmScales.yScale((step2ATC + step2AVC) / 2)}
+                      className="fill-rose-700 text-[12px] font-semibold"
+                    >
+                      AFC = ATC - AVC
+                    </text>
+                  </>
+                ) : (
+                  <>
+                    <line
+                      x1={firmScales.xScale(step2ProductionQ)}
+                      y1={firmScales.yScale(0)}
+                      x2={firmScales.xScale(step2ProductionQ)}
+                      y2={firmScales.yScale(Math.max(step2ATC, shutdownPrice))}
+                      className={`${dashedClass} [stroke:#475569] [stroke-width:3]`}
+                    />
+                    <circle
+                      cx={firmScales.xScale(step2ProductionQ)}
                       cy={firmScales.yScale(step2ATC)}
                       r="7"
                       fill="rgba(99,102,241,0.92)"
                       className={markerStrokeClass}
                     />
                   </>
-                ) : null}
+                )}
 
                 <text x={firmScales.xScale(15.7)} y={firmScales.yScale(mc(15.7) + 0.8)} className={chartLabelClass}>
                   MC
@@ -857,6 +1032,13 @@ export default function PerfectCompetitionPage() {
                 <text x={firmScales.xScale(14)} y={firmScales.yScale(avc(14) - 0.8)} className={chartLabelClass}>
                   AVC
                 </text>
+                <text
+                  x={firmScales.xScale(step2ProductionQ) + 12}
+                  y={firmScales.yScale(shutdownPrice) - 18}
+                  className="fill-amber-700 text-[13px] font-bold"
+                >
+                  MC = MR
+                </text>
                 <text x={firmScales.xScale(breakEvenQ)} y={firmScales.yScale(breakEvenPrice) - 10} textAnchor="middle" className="fill-indigo-700 text-[12px] font-semibold">
                   Break-even
                 </text>
@@ -866,9 +1048,15 @@ export default function PerfectCompetitionPage() {
               </svg>
             </div>
           ) : (
-            <div className="grid gap-4 xl:grid-cols-2">
+            <div className="relative grid gap-4 xl:grid-cols-2">
+              <div className="pointer-events-none absolute inset-0 hidden xl:block" aria-hidden="true">
+                <div
+                  className="absolute left-[calc(50%_-_0.5rem)] right-[calc(50%_-_0.5rem)] border-t-4 border-dashed opacity-95"
+                  style={{ top: step3AlignedPriceTopStyle, borderColor: PRICE_GUIDE_STROKE }}
+                />
+              </div>
               <div className="rounded-[24px] border border-[var(--line)] bg-white/75 p-3 sm:p-4">
-                <div className="mb-2 flex items-center justify-between text-sm font-semibold text-[var(--muted)]">
+                <div className="mb-2 flex h-7 items-center justify-between text-sm font-semibold text-[var(--muted)]">
                   <span>市场图 Market</span>
                   <span className="rounded-full bg-[rgba(31,42,55,0.08)] px-3 py-1 text-xs text-[var(--ink)]">{trendText}</span>
                 </div>
@@ -893,6 +1081,14 @@ export default function PerfectCompetitionPage() {
                     y2={marketScales.yScale(longRunPrice)}
                     className={`${dashedClass} [stroke:#0f766e] [stroke-width:4]`}
                   />
+                  <line
+                    x1={marketScales.xScale(longRunMarketQ)}
+                    y1={marketScales.yScale(longRunPrice)}
+                    x2={marketScales.xScale(MARKET_X_MAX)}
+                    y2={marketScales.yScale(longRunPrice)}
+                    className={`${dashedClass} [stroke-width:4] opacity-95`}
+                    stroke={PRICE_GUIDE_STROKE}
+                  />
                   <circle
                     cx={marketScales.xScale(longRunMarketQ)}
                     cy={marketScales.yScale(longRunPrice)}
@@ -912,7 +1108,7 @@ export default function PerfectCompetitionPage() {
               </div>
 
               <div className="rounded-[24px] border border-[var(--line)] bg-white/75 p-3 sm:p-4">
-                <div className="mb-2 flex items-center justify-between text-sm font-semibold text-[var(--muted)]">
+                <div className="mb-2 flex h-7 items-center justify-between text-sm font-semibold text-[var(--muted)]">
                   <span>企业图 Firm</span>
                   {Math.abs(longRunProfit) < 0.2 ? (
                     <span className="rounded-full bg-amber-100 px-3 py-1 text-xs text-amber-700">
@@ -926,13 +1122,23 @@ export default function PerfectCompetitionPage() {
                   {longRunProfitArea ? (
                     <path
                       d={areaPointsToPath(longRunProfitArea)}
-                      fill={longRunProfit >= 0 ? "rgba(34,197,94,0.18)" : "rgba(239,68,68,0.16)"}
+                      fill={profitAreaFill(longRunProfit)}
+                      stroke={profitAreaStroke(longRunProfit)}
+                      strokeWidth={hoveredMetric === "step3-profit" ? 3 : 2}
                       className={hoveredMetric === "step3-profit" ? "animate-pulse" : ""}
                     />
                   ) : null}
 
                   <path d={linePointsToPath(mcCurve)} className={`${curveClass} [stroke:#f97316]`} />
                   <path d={linePointsToPath(atcCurve)} className={`${curveClass} [stroke:#6366f1]`} />
+                  <line
+                    x1="0"
+                    y1={firmScales.yScale(longRunPrice)}
+                    x2={firmScales.xScale(0)}
+                    y2={firmScales.yScale(longRunPrice)}
+                    className={`${dashedClass} [stroke-width:4] opacity-95`}
+                    stroke={PRICE_GUIDE_STROKE}
+                  />
                   <line
                     x1={firmScales.xScale(0)}
                     y1={firmScales.yScale(longRunPrice)}
@@ -950,7 +1156,16 @@ export default function PerfectCompetitionPage() {
                   <circle
                     cx={firmScales.xScale(longRunFirmQ)}
                     cy={firmScales.yScale(longRunPrice)}
-                    r="8"
+                    r={hoveredMetric === "step3-firm-q" ? "22" : "18"}
+                    fill="rgba(245,158,11,0.18)"
+                    stroke="rgba(245,158,11,0.82)"
+                    strokeWidth="2"
+                    className="animate-pulse"
+                  />
+                  <circle
+                    cx={firmScales.xScale(longRunFirmQ)}
+                    cy={firmScales.yScale(longRunPrice)}
+                    r="10"
                     fill="rgba(245,158,11,0.92)"
                     className={markerStrokeClass}
                   />
@@ -960,6 +1175,21 @@ export default function PerfectCompetitionPage() {
                   </text>
                   <text x={firmScales.xScale(15)} y={firmScales.yScale(atc(15) + 1.1)} className={chartLabelClass}>
                     ATC
+                  </text>
+                  <text
+                    x={firmScales.xScale(FIRM_X_MAX)}
+                    y={firmScales.yScale(longRunPrice) + 18}
+                    textAnchor="end"
+                    className={chartLabelClass}
+                  >
+                    MR=D=AR=P
+                  </text>
+                  <text
+                    x={firmScales.xScale(longRunFirmQ) + 12}
+                    y={firmScales.yScale(longRunPrice) - 18}
+                    className="fill-amber-700 text-[13px] font-bold"
+                  >
+                    MC = MR
                   </text>
 
                   {Math.abs(longRunProfit) < 0.2 ? (

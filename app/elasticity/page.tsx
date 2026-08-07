@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
+import { useState, useEffect, type ReactNode } from "react";
 
 import { ChartFrame } from "../../components/chart-frame";
 import {
@@ -45,6 +45,34 @@ type MetricKey =
   | "pes-coef"
   | "pes-delta";
 
+interface Factor {
+  id: string;
+  text: string;
+  correctCategory: "large" | "small";
+}
+
+const PED_FACTORS: Factor[] = [
+  { id: "p1", text: "替代品丰富", correctCategory: "large" },
+  { id: "p2", text: "替代品匮乏", correctCategory: "small" },
+  { id: "p3", text: "奢侈品", correctCategory: "large" },
+  { id: "p4", text: "必需品", correctCategory: "small" },
+  { id: "p5", text: "支出占收入比重大", correctCategory: "large" },
+  { id: "p6", text: "支出占收入比重小", correctCategory: "small" },
+  { id: "p7", text: "时间跨度长", correctCategory: "large" },
+  { id: "p8", text: "时间跨度短", correctCategory: "small" },
+];
+
+const PES_FACTORS: Factor[] = [
+  { id: "s1", text: "生产调整时间充足", correctCategory: "large" },
+  { id: "s2", text: "生产调整时间仓促", correctCategory: "small" },
+  { id: "s3", text: "产能拥有大量富余", correctCategory: "large" },
+  { id: "s4", text: "生产达到产能极限", correctCategory: "small" },
+  { id: "s5", text: "投入要素流转容易", correctCategory: "large" },
+  { id: "s6", text: "投入要素流转困难", correctCategory: "small" },
+  { id: "s7", text: "产品易于长期储存", correctCategory: "large" },
+  { id: "s8", text: "产品极易腐烂变质", correctCategory: "small" },
+];
+
 const lessonSteps: Array<{
   id: LessonStep;
   title: string;
@@ -60,17 +88,17 @@ const lessonSteps: Array<{
   },
   {
     id: "determinants",
-    title: "步骤二：需求弹性的决定因素",
-    summary: "改变替代品条件，比较同样涨价会导致多大数量损失。",
+    title: "步骤二：需求弹性的影响因素",
+    summary: "识别哪些因素让需求变得更富有弹性或缺乏弹性。",
     description:
-      "替代品越多，消费者越容易改买别的商品，需求就越富有弹性。曲线会更平缓，同样的涨价会带来更大的销量损失。",
+      "PED 的大小取决于消费者寻找替代品的难易程度。请将下列因素放入正确的分类中，观察它们如何影响需求的价格弹性。",
   },
   {
     id: "pes",
-    title: "步骤三：供给价格弹性",
-    summary: "把视角转到生产者，重点看时间如何改变供给反应。",
+    title: "步骤三：供给弹性的影响因素",
+    summary: "识别哪些因素让供给变得更富有弹性或缺乏弹性。",
     description:
-      "在极短期里厂商几乎来不及增加产量，供给非常缺乏弹性；时间越长，厂商越能扩张产能，供给曲线就越平缓，PES 也越高。",
+      "PES 的大小取决于生产者调整产量和规模的灵活性。请将下列因素放入正确的分类中，观察它们如何影响供给的价格弹性。",
   },
 ];
 
@@ -167,6 +195,15 @@ function supplyCurvePoints(
   return points;
 }
 
+function shuffle<T>(array: T[]): T[] {
+  const newArray = [...array];
+  for (let i = newArray.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [newArray[i], newArray[j]] = [newArray[j], newArray[i]];
+  }
+  return newArray;
+}
+
 function statusPill(kind: "neutral" | "good" | "warn", text: string) {
   const className =
     kind === "good"
@@ -227,6 +264,24 @@ export default function ElasticityPage() {
   const [timeMode, setTimeMode] = useState<TimeMode>(baseline.timeMode);
   const [pesPrice, setPesPrice] = useState<number>(baseline.pesPrice);
   const [hoveredMetric, setHoveredMetric] = useState<MetricKey | null>(null);
+  const [pedAssignments, setPedAssignments] = useState<Record<string, "large" | "small">>({});
+  const [pesAssignments, setPesAssignments] = useState<Record<string, "large" | "small">>({});
+  const [displayFactors, setDisplayFactors] = useState<Factor[]>([]);
+  const [feedback, setFeedback] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (step === "determinants") {
+      setDisplayFactors([...PED_FACTORS]);
+    } else if (step === "pes") {
+      setDisplayFactors([...PES_FACTORS]);
+    }
+    setFeedback(null);
+  }, [step]);
+
+  const handleShuffle = () => {
+    setFeedback(null);
+    setDisplayFactors((prev) => shuffle(prev));
+  };
 
   const activeStep = lessonSteps.find((item) => item.id === step) ?? lessonSteps[0];
   const { xScale, yScale } = getChartScales({ xMax: AXIS_MAX, yMax: AXIS_MAX });
@@ -251,6 +306,43 @@ export default function ElasticityPage() {
   const pesDeltaQ = round(pesCurrentQ - BASE_Q, 2);
   const pesElasticity =
     timeMode === "immediate" || pesCurrentQ === 0 ? 0 : supplyResponse(timeMode) * (pesPrice / pesCurrentQ);
+
+  const handleAssign = (factorId: string, category: "large" | "small") => {
+    const factors = step === "determinants" ? PED_FACTORS : PES_FACTORS;
+    const factor = factors.find((f) => f.id === factorId);
+
+    if (factor && factor.correctCategory !== category) {
+      setFeedback(`“${factor.text}”放置位置不对哦，请再思考一下！`);
+      return;
+    }
+
+    setFeedback(null);
+    if (step === "determinants") {
+      setPedAssignments((prev) => ({ ...prev, [factorId]: category }));
+    } else {
+      setPesAssignments((prev) => ({ ...prev, [factorId]: category }));
+    }
+  };
+
+  const handleRemove = (factorId: string) => {
+    setFeedback(null);
+    if (step === "determinants") {
+      setPedAssignments((prev) => {
+        const next = { ...prev };
+        delete next[factorId];
+        return next;
+      });
+    } else {
+      setPesAssignments((prev) => {
+        const next = { ...prev };
+        delete next[factorId];
+        return next;
+      });
+    }
+  };
+
+  const currentFactors = displayFactors;
+  const currentAssignments = step === "determinants" ? pedAssignments : pesAssignments;
 
   const metrics =
     step === "ped" ? (
@@ -422,333 +514,279 @@ export default function ElasticityPage() {
                 当前点会沿着同一条线性需求曲线滑动。总收益矩形会先扩大，在中点达到最大，再随着继续降价而缩小。
               </p>
             </label>
-          ) : step === "determinants" ? (
-            <>
-              <label className={labelStackClass}>
-                <span className="font-bold">替代品数量</span>
-                <select
-                  value={substituteMode}
-                  onChange={(event) => setSubstituteMode(event.target.value as SubstituteMode)}
-                  className={inputClass}
-                >
-                  <option value="none">无替代品</option>
-                  <option value="some">少量替代品</option>
-                  <option value="many">众多完美替代品</option>
-                </select>
-              </label>
-
-              <label className={labelStackClass}>
-                <span className="font-bold">试探性涨价</span>
-                <input
-                  type="range"
-                  min="0"
-                  max="30"
-                  step="1"
-                  value={trialPriceIncrease}
-                  onChange={(event) => setTrialPriceIncrease(Number(event.target.value))}
-                  className={rangeClass}
-                />
-                <strong className="text-[var(--accent)]">+{trialPriceIncrease}</strong>
-              </label>
-            </>
           ) : (
-            <>
-              <label className={labelStackClass}>
-                <span className="font-bold">允许调整的时间</span>
-                <select
-                  value={timeMode}
-                  onChange={(event) => setTimeMode(event.target.value as TimeMode)}
-                  className={inputClass}
-                >
-                  <option value="immediate">极短期 (Moment / Immediate)</option>
-                  <option value="short">短期 (Short Run)</option>
-                  <option value="long">长期 (Long Run)</option>
-                </select>
-              </label>
-
-              <label className={labelStackClass}>
-                <span className="font-bold">市场价格波动</span>
-                <input
-                  type="range"
-                  min="20"
-                  max="90"
-                  step="1"
-                  value={pesPrice}
-                  onChange={(event) => setPesPrice(Number(event.target.value))}
-                  className={rangeClass}
-                />
-                <strong className="text-[var(--accent)]">{pesPrice}</strong>
-              </label>
-            </>
+            <div className="space-y-4">
+              <div className="rounded-xl bg-[rgba(191,91,44,0.05)] p-4 text-sm leading-6 text-[var(--accent)]">
+                <h4 className="mb-1 font-bold">交互说明：</h4>
+                请从右侧的因素池中点击对应的分类按钮（大 / 小），将影响因素放入表格。
+              </div>
+            </div>
           )}
 
           <button
             type="button"
             onClick={() => {
               setHoveredMetric(null);
+              setFeedback(null);
               if (step === "ped") {
                 setPedPrice(baseline.pedPrice);
                 setPedPrevPrice(baseline.pedPrevPrice);
               } else if (step === "determinants") {
-                setSubstituteMode(baseline.substituteMode);
-                setTrialPriceIncrease(baseline.trialPriceIncrease);
+                setPedAssignments({});
+                setDisplayFactors([...PED_FACTORS]);
               } else {
-                setTimeMode(baseline.timeMode);
-                setPesPrice(baseline.pesPrice);
+                setPesAssignments({});
+                setDisplayFactors([...PES_FACTORS]);
               }
             }}
             className={primaryButtonClass}
           >
-            重置
+            重置当前步骤
           </button>
         </aside>
 
         <section className={`${surfaceClass} min-w-0 rounded-[24px] p-4 sm:p-5`}>
-          <div className="mb-4">
-            <h2 className="text-2xl [font-family:'Iowan_Old_Style','Palatino_Linotype','Book_Antiqua',Georgia,serif]">
-              {step === "ped"
-                ? "线性需求曲线上的弹性演变"
-                : step === "determinants"
-                  ? "需求曲线的陡峭程度与弹性比较"
-                  : "时间对供给弹性的影响"}
-            </h2>
-            <p className="mt-2 text-sm leading-6 text-[var(--muted)]">
-              {step === "ped"
-                ? "拖动价格滑块，观察 PED 与总收益矩形面积如何一起变化。"
-                : step === "determinants"
-                  ? "切换替代品条件，再施加同样涨价，比较销量缩减到底有多大。"
-                  : "给厂商更多调整时间，观察同样价格变化下的供给响应量如何被放大。"}
-            </p>
-          </div>
+          {step === "ped" ? (
+            <>
+              <div className="mb-4">
+                <h2 className="text-2xl [font-family:'Iowan_Old_Style','Palatino_Linotype','Book_Antiqua',Georgia,serif]">
+                  线性需求曲线上的弹性演变
+                </h2>
+                <p className="mt-2 text-sm leading-6 text-[var(--muted)]">
+                  拖动价格滑块，观察 PED 与总收益矩形面积如何一起变化。
+                </p>
+              </div>
 
-          <svg
-            viewBox={`0 0 ${CHART.width} ${CHART.height}`}
-            className={chartSvgClass}
-            aria-label="Elasticity chart"
-          >
-            <ChartFrame
-              xMax={AXIS_MAX}
-              yMax={AXIS_MAX}
-              xLabel={step === "pes" ? "供给量 (Quantity, Qs)" : "需求量 (Quantity, Qd)"}
-              yLabel="价格 (Price, P)"
-            />
+              <svg
+                viewBox={`0 0 ${CHART.width} ${CHART.height}`}
+                className={chartSvgClass}
+                aria-label="Elasticity chart"
+              >
+                <ChartFrame
+                  xMax={AXIS_MAX}
+                  yMax={AXIS_MAX}
+                  xLabel={step === "pes" ? "供给量 (Quantity, Qs)" : "需求量 (Quantity, Qd)"}
+                  yLabel="价格 (Price, P)"
+                />
 
-            {step === "ped" ? (
-              <>
-                <path
-                  d={linePointsToPath(demandLinePoints(xScale, yScale))}
-                  className={`${curveClass} ${demandCurveClass}`}
-                />
-                <rect
-                  x={xScale(0)}
-                  y={yScale(pedPrice)}
-                  width={xScale(pedQ) - xScale(0)}
-                  height={yScale(0) - yScale(pedPrice)}
-                  className={`${
-                    hoveredMetric === "ped-tr"
-                      ? "fill-[rgba(76,183,171,0.32)]"
-                      : "fill-[rgba(76,183,171,0.16)]"
-                  }`}
-                />
-                <circle
-                  cx={xScale(pedQ)}
-                  cy={yScale(pedPrice)}
-                  r="8"
-                  className={`${markerStrokeClass} ${pointMarkerClass}`}
-                />
-                <text x={xScale(pedQ) + 8} y={yScale(pedPrice) - 10} className={chartSmallLabelClass}>
-                  M
-                </text>
-                <line
-                  x1={xScale(midpointQ)}
-                  y1={yScale(0)}
-                  x2={xScale(midpointQ)}
-                  y2={yScale(midpointP)}
-                  className={`${gridLineClass} ${dashedClass}`}
-                />
-                <line
-                  x1={xScale(0)}
-                  y1={yScale(midpointP)}
-                  x2={xScale(midpointQ)}
-                  y2={yScale(midpointP)}
-                  className={`${gridLineClass} ${dashedClass}`}
-                />
-                <text x={xScale(midpointQ) + 8} y={yScale(midpointP) - 10} className={chartSmallLabelClass}>
-                  PED = 1
-                </text>
-                <text x={xScale(pedQ / 2)} y={yScale(pedPrice / 2)} textAnchor="middle" className="fill-[var(--accent-2)] text-[16px] font-bold">
-                  TR = {round(pedTR, 0)}
-                </text>
+                <>
+                  <path
+                    d={linePointsToPath(demandLinePoints(xScale, yScale))}
+                    className={`${curveClass} ${demandCurveClass}`}
+                  />
+                  <rect
+                    x={xScale(0)}
+                    y={yScale(pedPrice)}
+                    width={xScale(pedQ) - xScale(0)}
+                    height={yScale(0) - yScale(pedPrice)}
+                    className={`${
+                      hoveredMetric === "ped-tr"
+                        ? "fill-[rgba(76,183,171,0.32)]"
+                        : "fill-[rgba(76,183,171,0.16)]"
+                    }`}
+                  />
+                  <circle
+                    cx={xScale(pedQ)}
+                    cy={yScale(pedPrice)}
+                    r="8"
+                    className={`${markerStrokeClass} ${pointMarkerClass}`}
+                  />
+                  <text x={xScale(pedQ) + 8} y={yScale(pedPrice) - 10} className={chartSmallLabelClass}>
+                    M
+                  </text>
+                  <line
+                    x1={xScale(midpointQ)}
+                    y1={yScale(0)}
+                    x2={xScale(midpointQ)}
+                    y2={yScale(midpointP)}
+                    className={`${gridLineClass} ${dashedClass}`}
+                  />
+                  <line
+                    x1={xScale(0)}
+                    y1={yScale(midpointP)}
+                    x2={xScale(midpointQ)}
+                    y2={yScale(midpointP)}
+                    className={`${gridLineClass} ${dashedClass}`}
+                  />
+                  <text x={xScale(midpointQ) + 8} y={yScale(midpointP) - 10} className={chartSmallLabelClass}>
+                    PED = 1
+                  </text>
+                  <text
+                    x={xScale(pedQ / 2)}
+                    y={yScale(pedPrice / 2)}
+                    textAnchor="middle"
+                    className="fill-[var(--accent-2)] text-[16px] font-bold"
+                  >
+                    TR = {round(pedTR, 0)}
+                  </text>
 
-                {hoveredMetric === "ped-coef" ? (
-                  <>
-                    <line
-                      x1={xScale(qFromDemandPrice(pedPrevPrice))}
-                      y1={yScale(0)}
-                      x2={xScale(pedQ)}
-                      y2={yScale(0)}
-                      className="[stroke:#2f8f68] [stroke-width:5]"
-                    />
-                    <line
-                      x1={xScale(0)}
-                      y1={yScale(pedPrevPrice)}
-                      x2={xScale(0)}
-                      y2={yScale(pedPrice)}
-                      className="[stroke:#c64861] [stroke-width:5]"
-                    />
-                  </>
-                ) : null}
-              </>
-            ) : step === "determinants" ? (
-              <>
-                <path
-                  d={linePointsToPath(determinantCurvePoints(substituteMode, xScale, yScale))}
-                  className={`${curveClass} ${demandCurveClass}`}
-                />
-                <circle
-                  cx={xScale(BASE_Q)}
-                  cy={yScale(BASE_PRICE)}
-                  r="7"
-                  className={`${markerStrokeClass} fill-[rgba(31,42,55,0.8)]`}
-                />
-                <circle
-                  cx={xScale(determinantNewQ)}
-                  cy={yScale(determinantNewPrice)}
-                  r="8"
-                  className={`${markerStrokeClass} ${pointMarkerClass}`}
-                />
-                <line
-                  x1={xScale(BASE_Q)}
-                  y1={yScale(determinantNewPrice)}
-                  x2={xScale(determinantNewQ)}
-                  y2={yScale(determinantNewPrice)}
-                  className="[stroke:#c64861] [stroke-width:6]"
-                />
-                <text
-                  x={(xScale(BASE_Q) + xScale(determinantNewQ)) / 2}
-                  y={yScale(determinantNewPrice) - 10}
-                  textAnchor="middle"
-                  className="fill-[#c64861] text-[13px] font-semibold"
+                  {hoveredMetric === "ped-coef" ? (
+                    <>
+                      <line
+                        x1={xScale(qFromDemandPrice(pedPrevPrice))}
+                        y1={yScale(0)}
+                        x2={xScale(pedQ)}
+                        y2={yScale(0)}
+                        className="[stroke:#2f8f68] [stroke-width:5]"
+                      />
+                      <line
+                        x1={xScale(0)}
+                        y1={yScale(pedPrevPrice)}
+                        x2={xScale(0)}
+                        y2={yScale(pedPrice)}
+                        className="[stroke:#c64861] [stroke-width:5]"
+                      />
+                    </>
+                  ) : null}
+                </>
+              </svg>
+
+              <div className="mt-4">
+                <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{metrics}</div>
+              </div>
+            </>
+          ) : (
+            <div className="flex flex-col gap-8">
+              <div className="mb-2">
+                <h2 className="text-2xl [font-family:'Iowan_Old_Style','Palatino_Linotype','Book_Antiqua',Georgia,serif]">
+                  {step === "determinants" ? "需求弹性影响因素分类" : "供给弹性影响因素分类"}
+                </h2>
+                <p className="mt-2 text-sm leading-6 text-[var(--muted)]">
+                  请识别哪些情况会导致更富有弹性（大）或更缺乏弹性（小）。
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div
+                  className="rounded-2xl border-2 border-dashed border-sky-200 bg-sky-50/30 p-5"
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const factorId = e.dataTransfer.getData("factorId");
+                    if (factorId) handleAssign(factorId, "large");
+                  }}
                 >
-                  -ΔQ
-                </text>
-                <line
-                  x1={xScale(0)}
-                  y1={yScale(BASE_PRICE)}
-                  x2={xScale(BASE_Q)}
-                  y2={yScale(BASE_PRICE)}
-                  className={`${gridLineClass} ${dashedClass}`}
-                />
-                <line
-                  x1={xScale(0)}
-                  y1={yScale(determinantNewPrice)}
-                  x2={xScale(determinantNewQ)}
-                  y2={yScale(determinantNewPrice)}
-                  className={`${gridLineClass} ${dashedClass}`}
-                />
+                  <h3 className="mb-4 flex items-center gap-2 text-lg font-bold text-sky-800">
+                    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-sky-600 text-[10px] text-white">
+                      ↑
+                    </span>
+                    {step === "determinants" ? "PED 大" : "PES 大"} (Elastic)
+                  </h3>
+                  <div className="flex min-h-[120px] flex-wrap gap-2 content-start">
+                    {currentFactors
+                      .filter((f) => currentAssignments[f.id] === "large")
+                      .map((f) => (
+                        <div
+                          key={f.id}
+                          draggable
+                          onDragStart={(e) => e.dataTransfer.setData("factorId", f.id)}
+                          className="group relative cursor-grab active:cursor-grabbing rounded-lg border border-sky-200 bg-white px-3 py-2 text-sm shadow-sm"
+                        >
+                          {f.text}
+                          <button
+                            onClick={() => handleRemove(f.id)}
+                            className="absolute -right-2 -top-2 hidden h-5 w-5 items-center justify-center rounded-full bg-rose-500 text-white shadow-sm group-hover:flex"
+                          >
+                            ×
+                          </button>
+                        </div>
+                      ))}
+                  </div>
+                </div>
 
-                {hoveredMetric === "det-tr" ? (
-                  <>
-                    <rect
-                      x={xScale(0)}
-                      y={yScale(determinantNewPrice)}
-                      width={xScale(determinantNewQ) - xScale(0)}
-                      height={yScale(BASE_PRICE) - yScale(determinantNewPrice)}
-                      className="fill-[rgba(76,183,171,0.28)]"
-                    />
-                    <rect
-                      x={xScale(determinantNewQ)}
-                      y={yScale(0)}
-                      width={xScale(BASE_Q) - xScale(determinantNewQ)}
-                      height={yScale(BASE_PRICE) - yScale(0)}
-                      className="fill-[rgba(198,72,97,0.24)]"
-                    />
-                  </>
-                ) : null}
-              </>
-            ) : (
-              <>
-                <path
-                  d={linePointsToPath(supplyCurvePoints("immediate", xScale, yScale))}
-                  className={`${curveClass} ${dashedClass} [stroke:rgba(31,42,55,0.38)]`}
-                />
-                <path
-                  d={linePointsToPath(supplyCurvePoints("short", xScale, yScale))}
-                  className={`${curveClass} ${dashedClass} [stroke:rgba(31,42,55,0.45)]`}
-                />
-                <path
-                  d={linePointsToPath(supplyCurvePoints("long", xScale, yScale))}
-                  className={`${curveClass} ${dashedClass} [stroke:rgba(31,42,55,0.52)]`}
-                />
-                <path
-                  d={linePointsToPath(supplyCurvePoints(timeMode, xScale, yScale))}
-                  className={`${curveClass} ${supplyCurveClass}`}
-                />
-                <line
-                  x1={xScale(0)}
-                  y1={yScale(BASE_PRICE)}
-                  x2={xScale(AXIS_MAX)}
-                  y2={yScale(BASE_PRICE)}
-                  className={`${gridLineClass} ${dashedClass}`}
-                />
-                <line
-                  x1={xScale(0)}
-                  y1={yScale(pesPrice)}
-                  x2={xScale(AXIS_MAX)}
-                  y2={yScale(pesPrice)}
-                  className={`${gridLineClass} ${dashedClass}`}
-                />
+                <div
+                  className="rounded-2xl border-2 border-dashed border-rose-200 bg-rose-50/30 p-5"
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const factorId = e.dataTransfer.getData("factorId");
+                    if (factorId) handleAssign(factorId, "small");
+                  }}
+                >
+                  <h3 className="mb-4 flex items-center gap-2 text-lg font-bold text-rose-800">
+                    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-rose-600 text-[10px] text-white">
+                      ↓
+                    </span>
+                    {step === "determinants" ? "PED 小" : "PES 小"} (Inelastic)
+                  </h3>
+                  <div className="flex min-h-[120px] flex-wrap gap-2 content-start">
+                    {currentFactors
+                      .filter((f) => currentAssignments[f.id] === "small")
+                      .map((f) => (
+                        <div
+                          key={f.id}
+                          draggable
+                          onDragStart={(e) => e.dataTransfer.setData("factorId", f.id)}
+                          className="group relative cursor-grab active:cursor-grabbing rounded-lg border border-rose-200 bg-white px-3 py-2 text-sm shadow-sm"
+                        >
+                          {f.text}
+                          <button
+                            onClick={() => handleRemove(f.id)}
+                            className="absolute -right-2 -top-2 hidden h-5 w-5 items-center justify-center rounded-full bg-rose-500 text-white shadow-sm group-hover:flex"
+                          >
+                            ×
+                          </button>
+                        </div>
+                      ))}
+                  </div>
+                </div>
+              </div>
 
-                {(["immediate", "short", "long"] as TimeMode[]).map((mode, index) => {
-                  const q = Math.max(0, Math.min(100, qFromSupplyPrice(pesPrice, mode)));
-                  return (
-                    <line
-                      key={mode}
-                      x1={xScale(BASE_Q)}
-                      y1={yScale(pesPrice - index * 3)}
-                      x2={xScale(q)}
-                      y2={yScale(pesPrice - index * 3)}
-                      className={`${
-                        mode === timeMode
-                          ? "[stroke:#2f8f68] [stroke-width:6]"
-                          : "[stroke:rgba(76,183,171,0.58)] [stroke-width:4]"
-                      }`}
-                    />
-                  );
-                })}
+              <div>
+                {feedback && (
+                  <div className="mb-4 flex items-center gap-2 rounded-xl bg-rose-50 px-4 py-3 text-sm font-bold text-rose-700 border border-rose-100 animate-in fade-in slide-in-from-top-1">
+                    <span>⚠️</span> {feedback}
+                  </div>
+                )}
+                <div className="mb-4 flex items-center justify-between">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-[var(--muted)]">
+                    待分类的影响因素：
+                  </h4>
+                  <button
+                    onClick={handleShuffle}
+                    className="flex items-center gap-1 text-xs font-medium text-[var(--accent)] transition hover:opacity-80"
+                  >
+                    <span>🔀</span> 打乱顺序
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-3">
+                  {currentFactors
+                    .filter((f) => !currentAssignments[f.id])
+                    .map((f) => (
+                      <div
+                        key={f.id}
+                        draggable
+                        onDragStart={(e) => e.dataTransfer.setData("factorId", f.id)}
+                        className="flex cursor-grab active:cursor-grabbing overflow-hidden rounded-xl border border-[var(--line)] bg-white shadow-sm transition hover:shadow-md"
+                      >
+                        <div className="px-4 py-3 text-sm font-medium">{f.text}</div>
+                        <button
+                          onClick={() => handleAssign(f.id, "large")}
+                          className="border-l border-[var(--line)] bg-sky-50 px-3 text-xs font-bold text-sky-700 hover:bg-sky-100"
+                        >
+                          大
+                        </button>
+                        <button
+                          onClick={() => handleAssign(f.id, "small")}
+                          className="border-l border-[var(--line)] bg-rose-50 px-3 text-xs font-bold text-rose-700 hover:bg-rose-100"
+                        >
+                          小
+                        </button>
+                      </div>
+                    ))}
+                </div>
+              </div>
 
-                <text x={xScale(BASE_Q) + 6} y={yScale(88)} className={chartSmallLabelClass}>
-                  S immediate
-                </text>
-                <text x={xScale(70)} y={yScale(74)} className={chartSmallLabelClass}>
-                  S short-run
-                </text>
-                <text x={xScale(83)} y={yScale(58)} className={chartSmallLabelClass}>
-                  S long-run
-                </text>
-
-                {hoveredMetric === "pes-coef" && timeMode === "long" && pesElasticity > 1 ? (
-                  <>
-                    <rect
-                      x={xScale(58)}
-                      y={yScale(92)}
-                      width="120"
-                      height="42"
-                      rx="18"
-                      className="fill-[rgba(76,183,171,0.18)] stroke-[rgba(76,183,171,0.45)] [stroke-width:2]"
-                    />
-                    <text x={xScale(78)} y={yScale(76)} className="fill-[var(--accent-2)] text-[13px] font-semibold">
-                      Factory Expansion
-                    </text>
-                  </>
-                ) : null}
-              </>
-            )}
-          </svg>
-
-          <div className="mt-4">
-            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{metrics}</div>
-          </div>
+              {Object.keys(currentAssignments).length === currentFactors.length && (
+                <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-6 shadow-sm">
+                  <h4 className="mb-2 flex items-center gap-2 font-bold text-emerald-800">✨ 分类完成！</h4>
+                  <p className="text-sm leading-6 text-emerald-700">
+                    太棒了，你已经正确完成了所有分类！在经济学逻辑下，弹性的大小取决于替代难易度和生产调整的灵活性。
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
         </section>
       </main>
     </div>

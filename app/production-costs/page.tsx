@@ -28,9 +28,10 @@ import {
   rangeClass,
   surfaceClass,
 } from "../../components/ui-classes";
+import { ButtonGroup } from "../../components/button-group";
 
 type LessonStep = "production" | "short-run" | "long-run";
-type CostView = "all" | "mc-atc" | "atc-avc";
+type CostView = MetricKey[];
 type PlantSize = "small" | "medium" | "large";
 type MetricKey =
   | "prod-tp"
@@ -76,7 +77,7 @@ const baseline = {
   step: "production" as LessonStep,
   labor: 0,
   output: 8,
-  costView: "all" as CostView,
+  costView: ["cost-mc"] as CostView,
   plantSize: "medium" as PlantSize,
 };
 
@@ -110,27 +111,32 @@ function mc(q: number): number {
 }
 
 type PlantCurve = {
-  id: PlantSize | "micro" | "mega";
+  id: PlantSize | "micro" | "constant-a" | "constant-b" | "constant-c" | "mega";
   center: number;
   base: number;
   label: string;
+  labelOffset?: number;
+  minQ: number;
+  maxQ: number;
 };
 
 const plantCurves: PlantCurve[] = [
-  { id: "micro", center: 4, base: 18, label: "SRATC 1" },
-  { id: "small", center: 8, base: 15, label: "SRATC 2" },
-  { id: "medium", center: 12, base: 12.5, label: "SRATC 3" },
-  { id: "large", center: 16, base: 14, label: "SRATC 4" },
-  { id: "mega", center: 20, base: 17, label: "SRATC 5" },
+  { id: "micro", center: 4, base: 18, label: "SRATC 1", minQ: 0.8, maxQ: 7.2 },
+  { id: "small", center: 8, base: 15, label: "SRATC 2", minQ: 4.8, maxQ: 10.6 },
+  { id: "constant-a", center: 9.5, base: 12.5, label: "SRATC 3", labelOffset: -0.2, minQ: 7.2, maxQ: 12.2 },
+  { id: "constant-b", center: 11, base: 12.5, label: "SRATC 4", labelOffset: 0.15, minQ: 8.6, maxQ: 13.8 },
+  { id: "medium", center: 12.5, base: 12.5, label: "SRATC 5", minQ: 10, maxQ: 15 },
+  { id: "constant-c", center: 14, base: 12.5, label: "SRATC 6", labelOffset: 0.25, minQ: 11.8, maxQ: 16.4 },
+  { id: "large", center: 16, base: 14, label: "SRATC 7", minQ: 13.2, maxQ: 19.2 },
+  { id: "mega", center: 20, base: 17, label: "SRATC 8", minQ: 16.8, maxQ: 23.2 },
 ];
 
 function shortRunPlantCost(q: number, curve: PlantCurve): number {
   return curve.base + (q - curve.center) ** 2 / 8;
 }
 
-function lrAtc(q: number): number {
-  return Math.min(...plantCurves.map((curve) => shortRunPlantCost(q, curve)));
-}
+const lrAtcFlatStart = 9.5;
+const lrAtcFlatEnd = 14;
 
 function statusPill(kind: "neutral" | "good" | "warn", text: string) {
   const className =
@@ -192,7 +198,10 @@ function buildCurve(
 ): Point[] {
   const points: Point[] = [];
   for (let value = 0; value <= max; value += step) {
-    points.push({ x: xScale(value), y: yScale(fn(value)) });
+    const yVal = fn(value);
+    if (Number.isFinite(yVal)) {
+      points.push({ x: xScale(value), y: yScale(yVal) });
+    }
   }
   return points;
 }
@@ -204,6 +213,8 @@ export default function ProductionCostsPage() {
   const [costView, setCostView] = useState<CostView>(baseline.costView);
   const [plantSize, setPlantSize] = useState<PlantSize>(baseline.plantSize);
   const [hoveredMetric, setHoveredMetric] = useState<MetricKey | null>(null);
+  const [showTangent, setShowTangent] = useState(false);
+  const [showRay, setShowRay] = useState(false);
 
   const activeStep = lessonSteps.find((item) => item.id === step) ?? lessonSteps[0];
 
@@ -245,12 +256,13 @@ export default function ProductionCostsPage() {
   const avcCurve = buildCurve(18, 0.2, avc, costScales.xScale, costScales.yScale);
   const afcCurve = buildCurve(18, 0.2, afc, costScales.xScale, costScales.yScale);
 
-  const lrCurve = buildCurve(24, 0.2, lrAtc, longScales.xScale, longScales.yScale);
   const srCurves = useMemo(
     () =>
       plantCurves.map((curve) => ({
         ...curve,
-        points: buildCurve(24, 0.2, (q) => shortRunPlantCost(q, curve), longScales.xScale, longScales.yScale),
+        points: buildCurve(curve.maxQ, 0.2, (q) => shortRunPlantCost(q, curve), longScales.xScale, longScales.yScale).filter(
+          (point) => point.x >= longScales.xScale(curve.minQ),
+        ),
       })),
     [longScales.xScale, longScales.yScale],
   );
@@ -348,13 +360,6 @@ export default function ProductionCostsPage() {
       </>
     );
 
-  const stageHighlight =
-    plantSize === "small"
-      ? { start: 2, end: 9 }
-      : plantSize === "medium"
-        ? { start: 9, end: 15 }
-        : { start: 15, end: 23 };
-
   const tangentSlope = mp;
   const tangentDx = 0.9;
   const tangentStartX = Math.max(0, labor - tangentDx);
@@ -416,19 +421,42 @@ export default function ProductionCostsPage() {
       <main className="grid gap-5 xl:grid-cols-[320px_minmax(0,1fr)]">
         <aside className={`${surfaceClass} rounded-[24px] p-6`}>
           {step === "production" ? (
-            <label className={labelStackClass}>
-              <span className="font-bold">劳动力投入 (Variable Input)</span>
-              <input
-                type="range"
-                min="0"
-                max="10"
-                step="0.1"
-                value={labor}
-                onChange={(event) => setLabor(Number(event.target.value))}
-                className={rangeClass}
-              />
-              <strong className="text-[var(--accent)]">{round(labor, 1).toFixed(1)}</strong>
-            </label>
+            <>
+              <label className={labelStackClass}>
+                <span className="font-bold">劳动力投入 (Variable Input)</span>
+                <input
+                  type="range"
+                  min="0"
+                  max="10"
+                  step="0.1"
+                  value={labor}
+                  onChange={(event) => setLabor(Number(event.target.value))}
+                  className={rangeClass}
+                />
+                <strong className="text-[var(--accent)]">{round(labor, 1).toFixed(1)}</strong>
+              </label>
+
+              <div className="mb-6 flex flex-col gap-3">
+                <label className="flex cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={showTangent}
+                    onChange={(e) => setShowTangent(e.target.checked)}
+                    className="h-4 w-4 rounded border-gray-300 text-[var(--accent)] focus:ring-[var(--accent)]"
+                  />
+                  <span className="text-sm font-medium text-[var(--ink)]">显示切线 (Slope = MP)</span>
+                </label>
+                <label className="flex cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={showRay}
+                    onChange={(e) => setShowRay(e.target.checked)}
+                    className="h-4 w-4 rounded border-gray-300 text-[var(--accent)] focus:ring-[var(--accent)]"
+                  />
+                  <span className="text-sm font-medium text-[var(--ink)]">显示连线 (Slope = AP)</span>
+                </label>
+              </div>
+            </>
           ) : step === "short-run" ? (
             <>
               <label className={labelStackClass}>
@@ -446,30 +474,40 @@ export default function ProductionCostsPage() {
               </label>
 
               <label className={labelStackClass}>
-                <span className="font-bold">曲线高亮开关</span>
-                <select
-                  value={costView}
-                  onChange={(event) => setCostView(event.target.value as CostView)}
-                  className={inputClass}
-                >
-                  <option value="all">展示所有</option>
-                  <option value="mc-atc">仅展示 MC 与 ATC</option>
-                  <option value="atc-avc">仅展示 ATC 与 AVC</option>
-                </select>
+                <span className="font-bold">曲线高亮选择</span>
+                <div className="flex flex-col gap-2">
+                  <ButtonGroup<MetricKey, true>
+                    value={costView}
+                    multiple
+                    onChange={(next) => setCostView(next)}
+                    options={[
+                      { value: "cost-atc", label: "ATC (平均总成本)" },
+                      { value: "cost-avc", label: "AVC (平均可变成本)" },
+                      { value: "cost-mc", label: "MC (边际成本)" },
+                    ]}
+                  />
+                  <ButtonGroup<MetricKey, true>
+                    value={costView}
+                    multiple
+                    onChange={(next) => setCostView(next)}
+                    options={[{ value: "cost-afc", label: "AFC (平均固定成本)" }]}
+                  />
+                </div>
               </label>
             </>
           ) : (
             <label className={labelStackClass}>
               <span className="font-bold">工厂规模 (Plant Size)</span>
-              <select
+              <ButtonGroup<PlantSize>
                 value={plantSize}
-                onChange={(event) => setPlantSize(event.target.value as PlantSize)}
-                className={inputClass}
-              >
-                <option value="small">小规模 (Small)</option>
-                <option value="medium">中规模 (Medium)</option>
-                <option value="large">大规模 (Large)</option>
-              </select>
+                onChange={(next) => setPlantSize(next as PlantSize)}
+                className="!grid grid-cols-3"
+                options={[
+                  { value: "small", label: "小规模 (Small)" },
+                  { value: "medium", label: "中规模 (Medium)" },
+                  { value: "large", label: "大规模 (Large)" },
+                ]}
+              />
             </label>
           )}
 
@@ -479,6 +517,8 @@ export default function ProductionCostsPage() {
               setHoveredMetric(null);
               if (step === "production") {
                 setLabor(baseline.labor);
+                setShowTangent(false);
+                setShowRay(false);
               } else if (step === "short-run") {
                 setOutput(baseline.output);
                 setCostView(baseline.costView);
@@ -511,7 +551,7 @@ export default function ProductionCostsPage() {
           </div>
 
           {step === "production" ? (
-            <div className="grid gap-4">
+            <div className="mx-auto grid max-w-[500px] gap-4">
               <svg viewBox={`0 0 ${CHART.width} ${CHART.height}`} className={chartSvgClass} aria-label="Total product chart">
                 <ChartFrame
                   xMax={10}
@@ -528,13 +568,22 @@ export default function ProductionCostsPage() {
                 <text x={tpScales.xScale(6.4)} y={tpScales.yScale(totalProduct(6.4) + 12)} className={chartLabelClass}>
                   TP
                 </text>
-                {hoveredMetric === "prod-mp" ? (
+                {hoveredMetric === "prod-mp" || showTangent ? (
                   <line
                     x1={tpScales.xScale(tangentStartX)}
                     y1={tpScales.yScale(tangentYAt(tangentStartX))}
                     x2={tpScales.xScale(tangentEndX)}
                     y2={tpScales.yScale(tangentYAt(tangentEndX))}
                     className="[stroke:#2f8f68] [stroke-width:4]"
+                  />
+                ) : null}
+                {showRay ? (
+                  <line
+                    x1={tpScales.xScale(0)}
+                    y1={tpScales.yScale(0)}
+                    x2={tpScales.xScale(labor)}
+                    y2={tpScales.yScale(tp)}
+                    className="[stroke:#3c82d6] [stroke-width:4] [stroke-dasharray:4_4]"
                   />
                 ) : null}
               </svg>
@@ -566,37 +615,90 @@ export default function ProductionCostsPage() {
             <svg viewBox={`0 0 ${CHART.width} ${CHART.height}`} className={chartSvgClass} aria-label="Short-run cost chart">
               <ChartFrame xMax={18} yMax={40} xLabel="产量 (Quantity of Output)" yLabel="单位成本 (Cost, $)" />
 
-              {costView !== "atc-avc" ? (
-                <path d={linePointsToPath(mcCurve)} className={`${curveClass} [stroke:#c64861]`} />
-              ) : null}
-              <path d={linePointsToPath(atcCurve)} className={`${curveClass} [stroke:#2f8f68]`} />
-              <path d={linePointsToPath(avcCurve)} className={`${curveClass} [stroke:#3c82d6]`} />
-              {costView === "all" ? (
-                <path d={linePointsToPath(afcCurve)} className={`${curveClass} [stroke:#8960c4]`} />
-              ) : null}
+              <path
+                d={linePointsToPath(mcCurve)}
+                className={`${curveClass} [stroke:#c64861] transition-opacity`}
+                style={{ opacity: costView.includes("cost-mc") ? 1 : 0.2 }}
+              />
+              <path
+                d={linePointsToPath(atcCurve)}
+                className={`${curveClass} [stroke:#2f8f68] transition-opacity`}
+                style={{ opacity: costView.includes("cost-atc") ? 1 : 0.2 }}
+              />
+              <path
+                d={linePointsToPath(avcCurve)}
+                className={`${curveClass} [stroke:#3c82d6] transition-opacity`}
+                style={{ opacity: costView.includes("cost-avc") ? 1 : 0.2 }}
+              />
+              <path
+                d={linePointsToPath(afcCurve)}
+                className={`${curveClass} [stroke:#8960c4] transition-opacity`}
+                style={{ opacity: costView.includes("cost-afc") ? 1 : 0.2 }}
+              />
 
               <line x1={costScales.xScale(output)} y1={costScales.yScale(0)} x2={costScales.xScale(output)} y2={costScales.yScale(40)} className="[stroke:var(--accent)] [stroke-width:4] [stroke-dasharray:8_6]" />
-              <circle cx={costScales.xScale(output)} cy={costScales.yScale(currentMC)} r="7" className={`${markerStrokeClass} fill-[#c64861]`} />
-              <circle cx={costScales.xScale(output)} cy={costScales.yScale(currentATC)} r="7" className={`${markerStrokeClass} fill-[#2f8f68]`} />
-              <circle cx={costScales.xScale(output)} cy={costScales.yScale(currentAVC)} r="7" className={`${markerStrokeClass} fill-[#3c82d6]`} />
-              {costView === "all" ? (
-                <circle cx={costScales.xScale(output)} cy={costScales.yScale(currentAFC)} r="7" className={`${markerStrokeClass} fill-[#8960c4]`} />
-              ) : null}
 
-              <text x={costScales.xScale(14)} y={costScales.yScale(mc(14) + 3)} className={chartLabelClass}>
+              <circle
+                cx={costScales.xScale(output)}
+                cy={costScales.yScale(currentMC)}
+                r="7"
+                className={`${markerStrokeClass} fill-[#c64861] transition-opacity`}
+                style={{ opacity: costView.includes("cost-mc") ? 1 : 0.2 }}
+              />
+              <circle
+                cx={costScales.xScale(output)}
+                cy={costScales.yScale(currentATC)}
+                r="7"
+                className={`${markerStrokeClass} fill-[#2f8f68] transition-opacity`}
+                style={{ opacity: costView.includes("cost-atc") ? 1 : 0.2 }}
+              />
+              <circle
+                cx={costScales.xScale(output)}
+                cy={costScales.yScale(currentAVC)}
+                r="7"
+                className={`${markerStrokeClass} fill-[#3c82d6] transition-opacity`}
+                style={{ opacity: costView.includes("cost-avc") ? 1 : 0.2 }}
+              />
+              <circle
+                cx={costScales.xScale(output)}
+                cy={costScales.yScale(currentAFC)}
+                r="7"
+                className={`${markerStrokeClass} fill-[#8960c4] transition-opacity`}
+                style={{ opacity: costView.includes("cost-afc") ? 1 : 0.2 }}
+              />
+
+              <text
+                x={costScales.xScale(14)}
+                y={costScales.yScale(mc(14) + 3)}
+                className={`${chartLabelClass} transition-opacity`}
+                style={{ opacity: costView.includes("cost-mc") ? 1 : 0.2 }}
+              >
                 MC
               </text>
-              <text x={costScales.xScale(13)} y={costScales.yScale(atc(13) + 2)} className={chartLabelClass}>
+              <text
+                x={costScales.xScale(13)}
+                y={costScales.yScale(atc(13) + 2)}
+                className={`${chartLabelClass} transition-opacity`}
+                style={{ opacity: costView.includes("cost-atc") ? 1 : 0.2 }}
+              >
                 ATC
               </text>
-              <text x={costScales.xScale(12)} y={costScales.yScale(avc(12) - 2)} className={chartLabelClass}>
+              <text
+                x={costScales.xScale(12)}
+                y={costScales.yScale(avc(12) - 2)}
+                className={`${chartLabelClass} transition-opacity`}
+                style={{ opacity: costView.includes("cost-avc") ? 1 : 0.2 }}
+              >
                 AVC
               </text>
-              {costView === "all" ? (
-                <text x={costScales.xScale(11)} y={costScales.yScale(afc(11) - 2)} className={chartLabelClass}>
-                  AFC
-                </text>
-              ) : null}
+              <text
+                x={costScales.xScale(11)}
+                y={costScales.yScale(afc(11) - 2)}
+                className={`${chartLabelClass} transition-opacity`}
+                style={{ opacity: costView.includes("cost-afc") ? 1 : 0.2 }}
+              >
+                AFC
+              </text>
 
               {hoveredMetric === "cost-afc" ? (
                 <>
@@ -615,22 +717,42 @@ export default function ProductionCostsPage() {
             <svg viewBox={`0 0 ${CHART.width} ${CHART.height}`} className={chartSvgClass} aria-label="Long-run cost chart">
               <ChartFrame xMax={24} yMax={28} xLabel="产量 (Quantity of Output)" yLabel="平均成本 (Average Cost, $)" />
 
-              {hoveredMetric === "long-stage" ? (
-                <path
-                  d={linePointsToPath(
-                    buildCurve(
-                      stageHighlight.end,
-                      0.2,
-                      lrAtc,
-                      longScales.xScale,
-                      longScales.yScale,
-                    ).filter((point) => point.x >= longScales.xScale(stageHighlight.start)),
-                  )}
-                  className="[fill:none] [stroke:rgba(191,91,44,0.9)] [stroke-width:8]"
-                />
-              ) : null}
+              <rect
+                x={longScales.xScale(0)}
+                y={longScales.yScale(28)}
+                width={longScales.xScale(lrAtcFlatStart) - longScales.xScale(0)}
+                height={longScales.yScale(0) - longScales.yScale(28)}
+                className="fill-[rgba(47,143,104,0.18)]"
+              />
+              <rect
+                x={longScales.xScale(lrAtcFlatStart)}
+                y={longScales.yScale(28)}
+                width={longScales.xScale(lrAtcFlatEnd) - longScales.xScale(lrAtcFlatStart)}
+                height={longScales.yScale(0) - longScales.yScale(28)}
+                className="fill-[rgba(232,154,45,0.22)]"
+              />
+              <rect
+                x={longScales.xScale(lrAtcFlatEnd)}
+                y={longScales.yScale(28)}
+                width={longScales.xScale(24) - longScales.xScale(lrAtcFlatEnd)}
+                height={longScales.yScale(0) - longScales.yScale(28)}
+                className="fill-[rgba(198,72,97,0.18)]"
+              />
+              <line
+                x1={longScales.xScale(lrAtcFlatStart)}
+                y1={longScales.yScale(0)}
+                x2={longScales.xScale(lrAtcFlatStart)}
+                y2={longScales.yScale(28)}
+                className="[stroke:rgba(31,42,55,0.16)] [stroke-width:2]"
+              />
+              <line
+                x1={longScales.xScale(lrAtcFlatEnd)}
+                y1={longScales.yScale(0)}
+                x2={longScales.xScale(lrAtcFlatEnd)}
+                y2={longScales.yScale(28)}
+                className="[stroke:rgba(31,42,55,0.16)] [stroke-width:2]"
+              />
 
-              <path d={linePointsToPath(lrCurve)} className={`${curveClass} ${accentCurveClass}`} />
               {srCurves.map((curve) => (
                 <path
                   key={curve.id}
@@ -642,51 +764,28 @@ export default function ProductionCostsPage() {
                   } ${curve.id === plantSize ? "" : dashedClass}`}
                 />
               ))}
-
-              <text x={longScales.xScale(11)} y={longScales.yScale(lrAtc(11) + 1.2)} className={chartLabelClass}>
-                LRATC
-              </text>
               {srCurves.map((curve) => (
                 <text
                   key={`label-${curve.id}`}
                   x={longScales.xScale(curve.center + 0.5)}
-                  y={longScales.yScale(curve.base + 2.5)}
+                  y={longScales.yScale(curve.base + 2.3 + (curve.labelOffset ?? 0))}
                   className={chartSmallLabelClass}
                 >
                   {curve.label}
                 </text>
               ))}
 
-              <rect
-                x={longScales.xScale(0)}
-                y={longScales.yScale(28)}
-                width={longScales.xScale(9) - longScales.xScale(0)}
-                height={longScales.yScale(0) - longScales.yScale(28)}
-                className="fill-[rgba(76,183,171,0.08)]"
-              />
-              <rect
-                x={longScales.xScale(9)}
-                y={longScales.yScale(28)}
-                width={longScales.xScale(15) - longScales.xScale(9)}
-                height={longScales.yScale(0) - longScales.yScale(28)}
-                className="fill-[rgba(191,91,44,0.06)]"
-              />
-              <rect
-                x={longScales.xScale(15)}
-                y={longScales.yScale(28)}
-                width={longScales.xScale(24) - longScales.xScale(15)}
-                height={longScales.yScale(0) - longScales.yScale(28)}
-                className="fill-[rgba(198,72,97,0.08)]"
-              />
-
-              <text x={longScales.xScale(3.8)} y={longScales.yScale(26.2)} className={chartSmallLabelClass}>
-                Economies
+              <text x={longScales.xScale(2.5)} y={longScales.yScale(7.2)} className={chartSmallLabelClass}>
+                <tspan x={longScales.xScale(2.5)} dy="0">Economies</tspan>
+                <tspan x={longScales.xScale(2.5)} dy="1.25em">of scale</tspan>
               </text>
-              <text x={longScales.xScale(10.2)} y={longScales.yScale(26.2)} className={chartSmallLabelClass}>
-                Constant
+              <text x={longScales.xScale(10.2)} y={longScales.yScale(7.2)} className={chartSmallLabelClass}>
+                <tspan x={longScales.xScale(10.2)} dy="0">Constant</tspan>
+                <tspan x={longScales.xScale(10.2)} dy="1.25em">economies of scale</tspan>
               </text>
-              <text x={longScales.xScale(17.2)} y={longScales.yScale(26.2)} className={chartSmallLabelClass}>
-                Diseconomies
+              <text x={longScales.xScale(16.2)} y={longScales.yScale(7.2)} className={chartSmallLabelClass}>
+                <tspan x={longScales.xScale(16.2)} dy="0">Diseconomies</tspan>
+                <tspan x={longScales.xScale(16.2)} dy="1.25em">of scale</tspan>
               </text>
             </svg>
           )}

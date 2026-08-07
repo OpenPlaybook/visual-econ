@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
 
+import { ButtonGroup } from "../../components/button-group";
 import { ChartFrame } from "../../components/chart-frame";
 import {
   CHART,
@@ -30,12 +31,14 @@ import {
 } from "../../components/ui-classes";
 
 type LessonStep = "profit-types" | "total-profit" | "mr-mc";
+type ProfitAnnotation = "accounting-profit" | "economic-profit";
 type MetricKey =
   | "types-accounting"
   | "types-economic"
   | "types-status"
   | "total-tr"
   | "total-tc"
+  | "total-mc"
   | "total-profit"
   | "marginal-mr"
   | "marginal-mc"
@@ -85,6 +88,8 @@ const baseline = {
   implicitCost: 30,
   totalRevenue: 80,
   quantity: 0,
+  showTotalCostTangent: false,
+  profitAnnotations: ["accounting-profit", "economic-profit"] as ProfitAnnotation[],
 };
 
 const MAX_Q = 18;
@@ -218,6 +223,8 @@ export default function ProfitMaximizationPage() {
   const [implicitCost, setImplicitCost] = useState<number>(baseline.implicitCost);
   const [totalRevenue, setTotalRevenue] = useState<number>(baseline.totalRevenue);
   const [quantity, setQuantity] = useState<number>(baseline.quantity);
+  const [showTotalCostTangent, setShowTotalCostTangent] = useState<boolean>(baseline.showTotalCostTangent);
+  const [profitAnnotations, setProfitAnnotations] = useState<ProfitAnnotation[]>(baseline.profitAnnotations);
   const [hoveredMetric, setHoveredMetric] = useState<MetricKey | null>(null);
 
   const activeStep = lessonSteps.find((item) => item.id === step) ?? lessonSteps[0];
@@ -252,6 +259,10 @@ export default function ProfitMaximizationPage() {
     accountingProfit < 0
       ? rectFromValues(2, 0.55, totalRevenue, explicitCost, typeScales.xScale, typeScales.yScale)
       : null;
+  const uncoveredExplicitEconomicBar =
+    totalRevenue < explicitCost
+      ? rectFromValues(3.2, 0.55, totalRevenue, explicitCost, typeScales.xScale, typeScales.yScale)
+      : null;
   const explicitEconomicBar = rectFromValues(
     3.2,
     0.55,
@@ -267,6 +278,17 @@ export default function ProfitMaximizationPage() {
           0.55,
           explicitCost,
           Math.min(explicitCost + implicitCost, totalRevenue),
+          typeScales.xScale,
+          typeScales.yScale,
+        )
+      : null;
+  const uncoveredImplicitEconomicBar =
+    totalRevenue < explicitCost + implicitCost && implicitCost > 0
+      ? rectFromValues(
+          3.2,
+          0.55,
+          Math.max(totalRevenue, explicitCost),
+          explicitCost + implicitCost,
           typeScales.xScale,
           typeScales.yScale,
         )
@@ -293,6 +315,11 @@ export default function ProfitMaximizationPage() {
           typeScales.yScale,
         )
       : null;
+  const showAccountingProfitAnnotation =
+    profitAnnotations.includes("accounting-profit") && accountingProfitBar !== null;
+  const showEconomicProfitAnnotation =
+    profitAnnotations.includes("economic-profit") && economicProfitBar !== null;
+  const accountingProfitAnnotationY = accountingProfitBar ? accountingProfitBar.y - 14 : 0;
 
   const currentTR = totalRevenueAt(quantity);
   const currentTC = totalCostAt(quantity);
@@ -314,9 +341,33 @@ export default function ProfitMaximizationPage() {
           totalScales.yScale,
         )
       : null;
-  const totalProfitMidY = (totalScales.yScale(currentTR) + totalScales.yScale(currentTC)) / 2;
-
   const currentMC = marginalCostAt(quantity);
+  const totalProfitMidY = (totalScales.yScale(currentTR) + totalScales.yScale(currentTC)) / 2;
+  const totalTangentY = (q: number) => currentTC + currentMC * (q - quantity);
+  const totalTangentQAtZero = quantity - currentTC / currentMC;
+  const totalTangentQAtMax = quantity + (240 - currentTC) / currentMC;
+  const totalTangentStartQ = clamp(Math.min(totalTangentQAtZero, totalTangentQAtMax), 0, MAX_Q);
+  const totalTangentEndQ = clamp(Math.max(totalTangentQAtZero, totalTangentQAtMax), 0, MAX_Q);
+  const totalTangentLine = [
+    {
+      x: totalScales.xScale(totalTangentStartQ),
+      y: totalScales.yScale(totalTangentY(totalTangentStartQ)),
+    },
+    {
+      x: totalScales.xScale(totalTangentEndQ),
+      y: totalScales.yScale(totalTangentY(totalTangentEndQ)),
+    },
+  ];
+  const totalTangentLabelX = clamp(
+    totalScales.xScale(quantity) + 86,
+    CHART.margin.left + 78,
+    CHART.width - CHART.margin.right - 78,
+  );
+  const totalTangentLabelY = clamp(
+    totalScales.yScale(currentTC) - 28,
+    CHART.margin.top + 12,
+    CHART.height - CHART.margin.bottom - 12,
+  );
   const marginalProfit = MR_LEVEL - currentMC;
   const action =
     Math.abs(quantity - Q_STAR) <= 0.2
@@ -442,6 +493,16 @@ export default function ProfitMaximizationPage() {
           value={round(currentTC, 1).toFixed(1)}
           accentClassName="text-orange-700"
         />
+        {showTotalCostTangent ? (
+          <MetricCard
+            metricKey="total-mc"
+            hoveredMetric={hoveredMetric}
+            setHoveredMetric={setHoveredMetric}
+            label="TC 切线斜率 MC"
+            value={round(currentMC, 1).toFixed(1)}
+            accentClassName="text-violet-700"
+          />
+        ) : null}
         <MetricCard
           metricKey="total-profit"
           hoveredMetric={hoveredMetric}
@@ -600,26 +661,53 @@ export default function ProfitMaximizationPage() {
                 />
                 <strong className="text-[var(--accent)]">{totalRevenue}</strong>
               </label>
+
+              <div className={labelStackClass}>
+                <span className="font-bold">利润区域标注 Profit Labels</span>
+                <ButtonGroup<ProfitAnnotation, true>
+                  multiple
+                  value={profitAnnotations}
+                  onChange={setProfitAnnotations}
+                  options={[
+                    { value: "accounting-profit", label: "Accounting Profit" },
+                    { value: "economic-profit", label: "Economic Profit" },
+                  ]}
+                />
+              </div>
             </>
           ) : (
-            <label className={labelStackClass}>
-              <span className="font-bold">生产数量 Quantity</span>
-              <input
-                type="range"
-                min="0"
-                max={MAX_Q}
-                step="0.1"
-                value={quantity}
-                onChange={(event) => setQuantity(Number(event.target.value))}
-                className={rangeClass}
-              />
-              <strong className="text-[var(--accent)]">{round(quantity, 1).toFixed(1)}</strong>
-              <p className="m-0 text-sm leading-6 text-[var(--muted)]">
-                {step === "total-profit"
-                  ? "这根滑块会推动总收益图里的垂直游标，帮助学生直接比较当前的 TR、TC 和利润差。"
-                  : "这里沿用同一个产量坐标，把第二步的几何直觉翻译成边际视角下的 MR = MC 决策。"}
-              </p>
-            </label>
+            <>
+              <label className={labelStackClass}>
+                <span className="font-bold">生产数量 Quantity</span>
+                <input
+                  type="range"
+                  min="0"
+                  max={MAX_Q}
+                  step="0.1"
+                  value={quantity}
+                  onChange={(event) => setQuantity(Number(event.target.value))}
+                  className={rangeClass}
+                />
+                <strong className="text-[var(--accent)]">{round(quantity, 1).toFixed(1)}</strong>
+                <p className="m-0 text-sm leading-6 text-[var(--muted)]">
+                  {step === "total-profit"
+                    ? "这根滑块会推动总收益图里的垂直游标，帮助学生直接比较当前的 TR、TC 和利润差。"
+                    : "这里沿用同一个产量坐标，把第二步的几何直觉翻译成边际视角下的 MR = MC 决策。"}
+                </p>
+              </label>
+
+              {step === "total-profit" ? (
+                <label className="flex items-center justify-between gap-4 rounded-2xl border border-[var(--line)] bg-white/70 px-4 py-3">
+                  <span className="text-sm font-bold">显示 TC 切线</span>
+                  <input
+                    type="checkbox"
+                    checked={showTotalCostTangent}
+                    onChange={(event) => setShowTotalCostTangent(event.target.checked)}
+                    className="h-5 w-5 accent-[var(--accent)]"
+                  />
+                </label>
+              ) : null}
+            </>
           )}
 
           <button
@@ -630,8 +718,10 @@ export default function ProfitMaximizationPage() {
                 setExplicitCost(baseline.explicitCost);
                 setImplicitCost(baseline.implicitCost);
                 setTotalRevenue(baseline.totalRevenue);
+                setProfitAnnotations(baseline.profitAnnotations);
               } else {
                 setQuantity(baseline.quantity);
+                setShowTotalCostTangent(baseline.showTotalCostTangent);
               }
             }}
             className={primaryButtonClass}
@@ -694,19 +784,43 @@ export default function ProfitMaximizationPage() {
                   <rect
                     {...accountingLossBar}
                     rx="18"
-                    fill="rgba(220,38,38,0.12)"
-                    stroke="rgba(220,38,38,0.75)"
+                    fill="rgba(97,67,51,0.08)"
+                    stroke="rgba(97,67,51,0.92)"
+                    strokeWidth="4"
+                    strokeDasharray="10 7"
                     className={hoveredMetric === "types-accounting" ? "animate-pulse" : ""}
                   />
                 ) : null}
 
                 <rect {...explicitEconomicBar} rx="18" fill="rgba(97,67,51,0.78)" />
+                {uncoveredExplicitEconomicBar ? (
+                  <rect
+                    {...uncoveredExplicitEconomicBar}
+                    rx="18"
+                    fill="rgba(97,67,51,0.08)"
+                    stroke="rgba(97,67,51,0.92)"
+                    strokeWidth="4"
+                    strokeDasharray="10 7"
+                    className={hoveredMetric === "types-economic" ? "animate-pulse" : ""}
+                  />
+                ) : null}
                 {implicitEconomicBar ? (
                   <rect
                     {...implicitEconomicBar}
                     rx="18"
                     fill="rgba(78,132,203,0.72)"
                     className={hoveredMetric === "types-status" ? "animate-pulse" : ""}
+                  />
+                ) : null}
+                {uncoveredImplicitEconomicBar ? (
+                  <rect
+                    {...uncoveredImplicitEconomicBar}
+                    rx="18"
+                    fill="rgba(78,132,203,0.08)"
+                    stroke="rgba(37,99,235,0.95)"
+                    strokeWidth="4"
+                    strokeDasharray="10 7"
+                    className={hoveredMetric === "types-economic" || hoveredMetric === "types-status" ? "animate-pulse" : ""}
                   />
                 ) : null}
                 {economicProfitBar ? (
@@ -717,15 +831,34 @@ export default function ProfitMaximizationPage() {
                     className={hoveredMetric === "types-economic" ? "animate-pulse" : ""}
                   />
                 ) : null}
-                {economicLossBar ? (
-                  <rect
-                    {...economicLossBar}
-                    rx="18"
-                    fill="rgba(220,38,38,0.12)"
-                    stroke="rgba(220,38,38,0.78)"
-                    strokeDasharray="8 6"
-                    className={hoveredMetric === "types-economic" ? "animate-pulse" : ""}
-                  />
+                {showAccountingProfitAnnotation && accountingProfitBar ? (
+                  <text
+                    x={typeScales.xScale(2)}
+                    y={accountingProfitAnnotationY}
+                    textAnchor="middle"
+                    dominantBaseline="text-after-edge"
+                    className="fill-emerald-700 text-[12px] font-semibold"
+                  >
+                    Accounting Profit
+                  </text>
+                ) : null}
+                {showEconomicProfitAnnotation && economicProfitBar ? (
+                  <text
+                    x={typeScales.xScale(3.2)}
+                    y={
+                      economicProfitBar.height >= 34
+                        ? economicProfitBar.y + economicProfitBar.height / 2 + 4
+                        : economicProfitBar.y - 8
+                    }
+                    textAnchor="middle"
+                    className={
+                      economicProfitBar.height >= 34
+                        ? "fill-white text-[12px] font-semibold"
+                        : "fill-indigo-700 text-[12px] font-semibold"
+                    }
+                  >
+                    Economic Profit
+                  </text>
                 ) : null}
 
                 <text x={typeScales.xScale(0.8)} y={CHART.height - 18} textAnchor="middle" className={chartLabelClass}>
@@ -812,9 +945,40 @@ export default function ProfitMaximizationPage() {
                 />
                 <path
                   d={linePointsToPath(tcCurve)}
-                  className={`${curveClass} ${hoveredMetric === "total-tc" ? "stroke-[5]" : ""}`}
+                  className={`${curveClass} ${hoveredMetric === "total-tc" || hoveredMetric === "total-mc" ? "stroke-[5]" : ""}`}
                   stroke="rgba(249,115,22,0.92)"
                 />
+
+                {showTotalCostTangent ? (
+                  <>
+                    <line
+                      x1={totalTangentLine[0].x}
+                      y1={totalTangentLine[0].y}
+                      x2={totalTangentLine[1].x}
+                      y2={totalTangentLine[1].y}
+                      stroke="rgba(124,58,237,0.9)"
+                      strokeWidth={hoveredMetric === "total-mc" ? 5 : 3}
+                      strokeDasharray="9 7"
+                      strokeLinecap="round"
+                      className={hoveredMetric === "total-mc" ? "animate-pulse" : ""}
+                    />
+                    <circle
+                      cx={totalScales.xScale(quantity)}
+                      cy={totalScales.yScale(currentTC)}
+                      r="8"
+                      fill="rgba(124,58,237,0.9)"
+                      className={markerStrokeClass}
+                    />
+                    <text
+                      x={totalTangentLabelX}
+                      y={totalTangentLabelY}
+                      textAnchor="middle"
+                      className="fill-violet-700 text-[12px] font-semibold"
+                    >
+                      Slope = MC = {round(currentMC, 1).toFixed(1)}
+                    </text>
+                  </>
+                ) : null}
 
                 <line
                   x1={totalScales.xScale(quantity)}

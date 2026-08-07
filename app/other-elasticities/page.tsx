@@ -25,7 +25,8 @@ import {
 
 type LessonStep = "yed" | "xed";
 type GoodType = "normal" | "inferior";
-type RelationType = "substitutes" | "complements";
+type RelationType = "sub" | "comp";
+type ElasticityType = "high" | "low" | "zero";
 type MetricKey =
   | "yed-income"
   | "yed-quantity"
@@ -62,7 +63,8 @@ const baseline = {
   step: "yed" as LessonStep,
   goodType: "normal" as GoodType,
   incomeChange: 0,
-  relationType: "substitutes" as RelationType,
+  relationType: "sub" as RelationType,
+  elasticityType: "high" as ElasticityType,
   priceChangeB: 0,
 };
 
@@ -71,10 +73,29 @@ const BASE_QUANTITY = 50;
 const AXIS_MAX = 100;
 
 function demandPoints(shift: number, xScale: (value: number) => number, yScale: (value: number) => number): Point[] {
-  return [
-    { x: xScale(Math.max(0, shift)), y: yScale(100) },
-    { x: xScale(Math.min(100, 100 + shift)), y: yScale(0) },
-  ];
+  const c = 100 + shift;
+  const points: Point[] = [];
+
+  // P + Q = c
+  // Box [0, 100] x [0, 100]
+
+  // Intersection with P = 100 => Q = c - 100 = shift
+  if (shift >= 0 && shift <= 100) {
+    points.push({ x: xScale(shift), y: yScale(100) });
+  } else if (shift < 0) {
+    // Intersection with Q = 0 => P = c = 100 + shift
+    points.push({ x: xScale(0), y: yScale(100 + shift) });
+  }
+
+  // Intersection with Q = 100 => P = c - 100 = shift
+  if (shift >= 0 && shift <= 100) {
+    points.push({ x: xScale(100), y: yScale(shift) });
+  } else if (shift < 0) {
+    // Intersection with P = 0 => Q = c = 100 + shift
+    points.push({ x: xScale(100 + shift), y: yScale(0) });
+  }
+
+  return points;
 }
 
 function statusPill(kind: "neutral" | "good" | "warn", text: string) {
@@ -133,25 +154,38 @@ export default function OtherElasticitiesPage() {
   const [goodType, setGoodType] = useState<GoodType>(baseline.goodType);
   const [incomeChange, setIncomeChange] = useState<number>(baseline.incomeChange);
   const [relationType, setRelationType] = useState<RelationType>(baseline.relationType);
+  const [elasticityType, setElasticityType] = useState<ElasticityType>(baseline.elasticityType);
   const [priceChangeB, setPriceChangeB] = useState<number>(baseline.priceChangeB);
   const [hoveredMetric, setHoveredMetric] = useState<MetricKey | null>(null);
 
   const activeStep = lessonSteps.find((item) => item.id === step) ?? lessonSteps[0];
   const { xScale, yScale } = getChartScales({ xMax: AXIS_MAX, yMax: AXIS_MAX });
 
-  const yedQChangePct =
-    goodType === "normal" ? incomeChange * 0.8 : incomeChange * -0.55;
+  const getYedCoef = (type: GoodType, ela: ElasticityType) => {
+    if (ela === "zero") return 0;
+    const base = ela === "high" ? 1.2 : 0.4;
+    return type === "normal" ? base : -base;
+  };
+  const yedQChangePct = incomeChange * getYedCoef(goodType, elasticityType);
   const yedQ2 = Math.max(0, Math.min(100, BASE_QUANTITY * (1 + yedQChangePct / 100)));
   const yedShift = yedQ2 - BASE_QUANTITY;
   const yedCoef = incomeChange === 0 ? 0 : yedQChangePct / incomeChange;
-  const yedLabel = yedCoef >= 0 ? "正常品 (Normal Good)" : "劣质品 (Inferior Good)";
 
-  const xedQChangePct =
-    relationType === "substitutes" ? priceChangeB * 0.75 : priceChangeB * -0.7;
+  let yedLabel = goodType === "normal" ? "正常品 (Normal Good)" : "劣质品 (Inferior Good)";
+  if (elasticityType === "zero") yedLabel = "无关联 (Independent)";
+
+  const getXedCoef = (rel: RelationType, ela: ElasticityType) => {
+    if (ela === "zero") return 0;
+    const base = ela === "high" ? 1.2 : 0.3;
+    return rel === "sub" ? base : -base;
+  };
+  const xedQChangePct = priceChangeB * getXedCoef(relationType, elasticityType);
   const xedQ2 = Math.max(0, Math.min(100, BASE_QUANTITY * (1 + xedQChangePct / 100)));
   const xedShift = xedQ2 - BASE_QUANTITY;
   const xedCoef = priceChangeB === 0 ? 0 : xedQChangePct / priceChangeB;
-  const xedLabel = xedCoef >= 0 ? "替代品 (Substitutes)" : "互补品 (Complements)";
+
+  let xedLabel = relationType === "sub" ? "替代品 (Substitutes)" : "互补品 (Complements)";
+  if (elasticityType === "zero") xedLabel = "无关联 (Independent)";
 
   const metrics =
     step === "yed" ? (
@@ -186,7 +220,10 @@ export default function OtherElasticitiesPage() {
           value={yedLabel}
         >
           <div className="mt-2">
-            {statusPill(yedCoef >= 0 ? "good" : "warn", yedCoef >= 0 ? "YED > 0" : "YED < 0")}
+            {statusPill(
+              yedCoef > 0 ? "good" : yedCoef < 0 ? "warn" : "neutral",
+              yedCoef > 0 ? "YED > 0" : yedCoef < 0 ? "YED < 0" : "YED = 0",
+            )}
           </div>
         </MetricCard>
       </>
@@ -222,7 +259,10 @@ export default function OtherElasticitiesPage() {
           value={xedLabel}
         >
           <div className="mt-2">
-            {statusPill(xedCoef >= 0 ? "good" : "warn", xedCoef >= 0 ? "XED > 0" : "XED < 0")}
+            {statusPill(
+              xedCoef > 0 ? "good" : xedCoef < 0 ? "warn" : "neutral",
+              xedCoef > 0 ? "XED > 0" : xedCoef < 0 ? "XED < 0" : "XED = 0",
+            )}
           </div>
         </MetricCard>
       </>
@@ -284,17 +324,50 @@ export default function OtherElasticitiesPage() {
         <aside className={`${surfaceClass} rounded-[24px] p-6`}>
           {step === "yed" ? (
             <>
-              <label className={labelStackClass}>
+              <div className={labelStackClass}>
                 <span className="font-bold">商品性质</span>
-                <select
-                  value={goodType}
-                  onChange={(event) => setGoodType(event.target.value as GoodType)}
-                  className={inputClass}
-                >
-                  <option value="normal">正常品 Normal Good</option>
-                  <option value="inferior">劣质品 Inferior Good</option>
-                </select>
-              </label>
+                <div className="mt-1 flex flex-col gap-2.5">
+                  {[
+                    { value: "normal", label: "正常品 Normal Good" },
+                    { value: "inferior", label: "劣质品 Inferior Good" },
+                  ].map((opt) => (
+                    <label key={opt.value} className="flex cursor-pointer items-center gap-2 text-sm">
+                      <input
+                        type="radio"
+                        name="goodType"
+                        value={opt.value}
+                        checked={goodType === opt.value}
+                        onChange={(e) => setGoodType(e.target.value as GoodType)}
+                        className="h-4 w-4 accent-[var(--accent)]"
+                      />
+                      {opt.label}
+                    </label>
+                  ))}
+                </div>
+              </div>
+
+              <div className={labelStackClass}>
+                <span className="font-bold">收入弹性 (YED 强度)</span>
+                <div className="mt-1 flex flex-col gap-2.5">
+                  {[
+                    { value: "high", label: "弹性大 (High)" },
+                    { value: "low", label: "弹性小 (Low)" },
+                    { value: "zero", label: "弹性 0 (Zero)" },
+                  ].map((opt) => (
+                    <label key={opt.value} className="flex cursor-pointer items-center gap-2 text-sm">
+                      <input
+                        type="radio"
+                        name="yedElasticityType"
+                        value={opt.value}
+                        checked={elasticityType === opt.value}
+                        onChange={(e) => setElasticityType(e.target.value as ElasticityType)}
+                        className="h-4 w-4 accent-[var(--accent)]"
+                      />
+                      {opt.label}
+                    </label>
+                  ))}
+                </div>
+              </div>
 
               <label className={labelStackClass}>
                 <span className="font-bold">消费者收入变动 %Δ Income</span>
@@ -307,22 +380,66 @@ export default function OtherElasticitiesPage() {
                   onChange={(event) => setIncomeChange(Number(event.target.value))}
                   className={rangeClass}
                 />
-                <strong className="text-[var(--accent)]">{incomeChange > 0 ? `+${incomeChange}` : incomeChange}%</strong>
+                <strong className="text-[var(--accent)]">
+                  {incomeChange > 0 ? `+${incomeChange}` : incomeChange}%
+                </strong>
               </label>
+
+              <div className="rounded-2xl border border-[var(--line)] bg-white/60 p-4 text-sm leading-6 text-[var(--muted)]">
+                <div className="font-semibold text-[var(--ink)]">实时公式</div>
+                <div className="mt-2">YED = %ΔQ / %ΔIncome</div>
+                <div>
+                  = {round(yedQChangePct, 2).toFixed(2)} / {incomeChange.toFixed(0)}
+                  {incomeChange !== 0 ? ` = ${round(yedCoef, 2).toFixed(2)}` : ""}
+                </div>
+              </div>
             </>
           ) : (
             <>
-              <label className={labelStackClass}>
+              <div className={labelStackClass}>
                 <span className="font-bold">商品 A 与 B 的关系</span>
-                <select
-                  value={relationType}
-                  onChange={(event) => setRelationType(event.target.value as RelationType)}
-                  className={inputClass}
-                >
-                  <option value="substitutes">替代品 Substitutes</option>
-                  <option value="complements">互补品 Complements</option>
-                </select>
-              </label>
+                <div className="mt-1 flex flex-col gap-2.5">
+                  {[
+                    { value: "sub", label: "替代品 Substitutes" },
+                    { value: "comp", label: "互补品 Complements" },
+                  ].map((opt) => (
+                    <label key={opt.value} className="flex cursor-pointer items-center gap-2 text-sm">
+                      <input
+                        type="radio"
+                        name="relationType"
+                        value={opt.value}
+                        checked={relationType === opt.value}
+                        onChange={(e) => setRelationType(e.target.value as RelationType)}
+                        className="h-4 w-4 accent-[var(--accent)]"
+                      />
+                      {opt.label}
+                    </label>
+                  ))}
+                </div>
+              </div>
+
+              <div className={labelStackClass}>
+                <span className="font-bold">交叉价格弹性 (XED 强度)</span>
+                <div className="mt-1 flex flex-col gap-2.5">
+                  {[
+                    { value: "high", label: "弹性大 (High)" },
+                    { value: "low", label: "弹性小 (Low)" },
+                    { value: "zero", label: "弹性 0 (Zero)" },
+                  ].map((opt) => (
+                    <label key={opt.value} className="flex cursor-pointer items-center gap-2 text-sm">
+                      <input
+                        type="radio"
+                        name="elasticityType"
+                        value={opt.value}
+                        checked={elasticityType === opt.value}
+                        onChange={(e) => setElasticityType(e.target.value as ElasticityType)}
+                        className="h-4 w-4 accent-[var(--accent)]"
+                      />
+                      {opt.label}
+                    </label>
+                  ))}
+                </div>
+              </div>
 
               <label className={labelStackClass}>
                 <span className="font-bold">市场 B 价格变动 %Δ Price of B</span>
@@ -355,9 +472,11 @@ export default function OtherElasticitiesPage() {
               setHoveredMetric(null);
               if (step === "yed") {
                 setGoodType(baseline.goodType);
+                setElasticityType(baseline.elasticityType);
                 setIncomeChange(baseline.incomeChange);
               } else {
                 setRelationType(baseline.relationType);
+                setElasticityType(baseline.elasticityType);
                 setPriceChangeB(baseline.priceChangeB);
               }
             }}
@@ -443,9 +562,9 @@ export default function OtherElasticitiesPage() {
 
               <line
                 x1={xScale(BASE_QUANTITY)}
-                y1={yScale(BASE_PRICE - 7)}
+                y1={yScale(BASE_PRICE)}
                 x2={xScale(step === "yed" ? yedQ2 : xedQ2)}
-                y2={yScale(BASE_PRICE - 7)}
+                y2={yScale(BASE_PRICE)}
                 className={`${
                   (step === "yed" ? yedShift : xedShift) >= 0
                     ? "[stroke:#2f8f68] [stroke-width:6]"
@@ -454,7 +573,7 @@ export default function OtherElasticitiesPage() {
               />
               <text
                 x={(xScale(BASE_QUANTITY) + xScale(step === "yed" ? yedQ2 : xedQ2)) / 2}
-                y={yScale(BASE_PRICE - 12)}
+                y={yScale(BASE_PRICE - 5)}
                 textAnchor="middle"
                 className={chartSmallLabelClass}
               >
@@ -462,10 +581,14 @@ export default function OtherElasticitiesPage() {
               </text>
 
               {[0.24, 0.48, 0.72].map((ratio) => {
-                const y = yScale(80 - ratio * 26);
-                const startX = xScale(22 + ratio * 30);
+                const yVal = 80 - ratio * 26;
+                const y = yScale(yVal);
                 const shift = step === "yed" ? yedShift : xedShift;
-                const endX = startX + (xScale(Math.abs(shift)) - xScale(0)) * (shift >= 0 ? 1 : -1);
+                const startQ = 100 - yVal;
+                const endQ = Math.max(0, Math.min(100, 100 - yVal + shift));
+                const startX = xScale(startQ);
+                const endX = xScale(endQ);
+                if (Math.abs(startX - endX) < 1) return null;
                 return (
                   <line
                     key={ratio}
@@ -493,8 +616,10 @@ export default function OtherElasticitiesPage() {
                 D1
               </text>
               <text
-                x={xScale(Math.max(16, Math.min(88, 61 + (step === "yed" ? yedShift : xedShift) * 0.45)))}
+                x={xScale(Math.max(16, Math.min(88, 67 + (step === "yed" ? yedShift : xedShift))))}
                 y={yScale(34)}
+                textAnchor={(step === "yed" ? yedShift : xedShift) >= 0 ? "start" : "end"}
+                dx={(step === "yed" ? yedShift : xedShift) >= 0 ? 12 : -12}
                 className={chartLabelClass}
               >
                 D2
@@ -510,16 +635,19 @@ export default function OtherElasticitiesPage() {
                   <text x="18" y="110" transform="rotate(-90 18 110)" className="fill-[var(--ink)] text-[12px] font-semibold">
                     Price of B
                   </text>
+                  <text x="95" y="202" textAnchor="middle" className="fill-[var(--ink)] text-[12px] font-semibold">
+                    Quantity of B
+                  </text>
                   <circle
-                    cx="92"
+                    cx={95 - priceChangeB * 0.7}
                     cy={110 - priceChangeB}
                     r="8"
                     className={`${markerStrokeClass} ${pointMarkerClass}`}
                   />
                   <line
-                    x1="92"
+                    x1="95"
                     y1="110"
-                    x2="92"
+                    x2={95 - priceChangeB * 0.7}
                     y2={110 - priceChangeB}
                     className={`${
                       hoveredMetric === "xed-type"
@@ -527,7 +655,12 @@ export default function OtherElasticitiesPage() {
                         : "[stroke:rgba(31,42,55,0.35)] [stroke-width:3]"
                     }`}
                   />
-                  <text x="86" y={110 - priceChangeB - 12} className={chartSmallLabelClass}>
+                  <text
+                    x={95 - priceChangeB * 0.7}
+                    y={110 - priceChangeB - 12}
+                    textAnchor="middle"
+                    className={chartSmallLabelClass}
+                  >
                     P_B
                   </text>
                 </svg>

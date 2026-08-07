@@ -29,14 +29,15 @@ import {
   rangeClass,
   surfaceClass,
 } from "../../components/ui-classes";
+import { ButtonGroup } from "../../components/button-group";
 
-type LessonStep = "advantage" | "terms" | "gains";
+type LessonStep = "advantage" | "trade";
 type DataType = "output" | "input";
 type MetricKey =
-  | "advantage-a-cost"
-  | "advantage-b-cost"
-  | "advantage-absolute"
-  | "advantage-comparative"
+  | "advantage-abs-x"
+  | "advantage-abs-y"
+  | "advantage-comp-x"
+  | "advantage-comp-y"
   | "terms-rate"
   | "terms-exporter"
   | "terms-importer"
@@ -70,10 +71,10 @@ const countries: Country[] = [
   {
     id: "B",
     name: "B国",
-    outputMaxX: 60,
-    outputMaxY: 90,
+    outputMaxX: 80,
+    outputMaxY: 240,
     inputPerX: 3,
-    inputPerY: 2,
+    inputPerY: 1,
     accentLine: "stroke-[var(--accent-2)]",
     accentFill: "fill-[rgba(76,183,171,0.18)]",
   },
@@ -93,18 +94,11 @@ const lessonSteps: Array<{
       "绝对优势看谁能生产更多，比较优势看谁放弃得更少。即使一国在两种商品上都更高效，只要机会成本不同，贸易和专业化就仍然有意义。",
   },
   {
-    id: "terms",
-    title: "步骤二：寻找贸易条件",
-    summary: "把交换比例放到两国国内机会成本之间，才能让双方都愿意交易。",
+    id: "trade",
+    title: "步骤二：调整贸易条件与交换量",
+    summary: "设定贸易条件并观察其带来的贸易红利。",
     description:
-      "贸易条件是一个区间而不是单一点。只要国际交换比例落在两国国内成本之间，出口国会觉得比自己国内生产更划算，进口国也会觉得比自己国内制造更省。",
-  },
-  {
-    id: "gains",
-    title: "步骤三：贸易的福利",
-    summary: "看贸易后消费点如何跑到原本国内 PPC 之外。",
-    description:
-      "当 A 国专门生产 X、B 国专门生产 Y，再按互利的贸易条件交换时，两国都可以在原先自给自足做不到的位置上消费。这就是 Gains from Trade。",
+      "贸易条件落在两国成本之间时双方互利。通过调整交换量，可以观察消费点如何冲出各自原有的 PPC 边界。",
   },
 ];
 
@@ -116,7 +110,7 @@ const baseline = {
   tradeVolume: 0,
 };
 
-const PPC_MAX = 140;
+const PPC_MAX = 260;
 
 function opportunityCostOfX(country: Country, dataType: DataType): number {
   return dataType === "output"
@@ -195,7 +189,10 @@ function CountryPpcChart({
   country,
   point,
   hovered,
-  costHighlight,
+  highlightXPoint,
+  highlightYPoint,
+  highlightXCost,
+  highlightYCost,
   extraPoint,
   cpcLine,
   gainArrows,
@@ -204,7 +201,10 @@ function CountryPpcChart({
   country: Country;
   point?: { x: number; y: number; label: string; glow?: boolean };
   hovered?: boolean;
-  costHighlight?: boolean;
+  highlightXPoint?: boolean;
+  highlightYPoint?: boolean;
+  highlightXCost?: boolean;
+  highlightYCost?: boolean;
   extraPoint?: { x: number; y: number; label: string; glow?: boolean };
   cpcLine?: Array<{ x: number; y: number }>;
   gainArrows?: {
@@ -212,7 +212,7 @@ function CountryPpcChart({
     consumption: { x: number; y: number };
   };
 }) {
-  const { xScale, yScale } = getChartScales({ xMax: PPC_MAX, yMax: PPC_MAX });
+  const { xScale, yScale } = getChartScales({ xMax: PPC_MAX, yMax: PPC_MAX, equalRatio: true });
   const frontier = ppcLine(country, xScale, yScale);
   const basePoint = point
     ? { x: xScale(point.x), y: yScale(point.y), label: point.label, glow: point.glow }
@@ -220,17 +220,28 @@ function CountryPpcChart({
   const secondPoint = extraPoint
     ? { x: xScale(extraPoint.x), y: yScale(extraPoint.y), label: extraPoint.label, glow: extraPoint.glow }
     : null;
-  const costY = country.outputMaxY - opportunityCostOfX(country, "output");
+  const ocX = country.outputMaxY / country.outputMaxX;
+  const ocY = country.outputMaxX / country.outputMaxY;
 
   return (
     <div className="rounded-[22px] border border-[var(--line)] bg-white/65 p-3">
       <div className="mb-2 text-sm font-semibold">{title}</div>
       <svg viewBox={`0 0 ${CHART.width} ${CHART.height}`} className={chartSvgClass} aria-label={`${country.name} PPC chart`}>
+        <defs>
+          <marker id="arrow-green" markerWidth="4" markerHeight="4" refX="3.2" refY="2" orient="auto">
+            <path d="M0,0 L4,2 L0,4 Z" fill="#2f8f68" />
+          </marker>
+          <marker id="arrow-red" markerWidth="4" markerHeight="4" refX="3.2" refY="2" orient="auto">
+            <path d="M0,0 L4,2 L0,4 Z" fill="#c64861" />
+          </marker>
+        </defs>
         <ChartFrame
           xMax={PPC_MAX}
           yMax={PPC_MAX}
           xLabel="商品 X 数量 (Good X)"
           yLabel="商品 Y 数量 (Good Y)"
+          equalRatio={true}
+          customTicks={[50, 100, 150, 200, 250]}
         />
 
         <path
@@ -245,27 +256,74 @@ function CountryPpcChart({
           {country.name} PPC
         </text>
 
-        {costHighlight ? (
+        {highlightXPoint ? (
+          <circle
+            cx={xScale(country.outputMaxX)}
+            cy={yScale(0)}
+            r="10"
+            className={`${markerStrokeClass} fill-[var(--accent)] animate-pulse`}
+          />
+        ) : null}
+
+        {highlightYPoint ? (
+          <circle
+            cx={xScale(0)}
+            cy={yScale(country.outputMaxY)}
+            r="10"
+            className={`${markerStrokeClass} fill-[var(--accent)] animate-pulse`}
+          />
+        ) : null}
+
+        {highlightXCost ? (
           <>
             <line
               x1={xScale(0)}
               y1={yScale(country.outputMaxY)}
-              x2={xScale(1)}
+              x2={xScale(40)}
               y2={yScale(country.outputMaxY)}
               className="[stroke:#2f8f68] [stroke-width:4]"
+              markerEnd="url(#arrow-green)"
             />
             <line
-              x1={xScale(1)}
+              x1={xScale(40)}
               y1={yScale(country.outputMaxY)}
-              x2={xScale(1)}
-              y2={yScale(costY)}
+              x2={xScale(40)}
+              y2={yScale(country.outputMaxY - 40 * ocX)}
               className="[stroke:#c64861] [stroke-width:4]"
+              markerEnd="url(#arrow-red)"
             />
-            <text x={xScale(8)} y={yScale(country.outputMaxY - 2)} className="fill-[#2f8f68] text-[12px] font-semibold">
-              1X
+            <text x={xScale(45)} y={yScale(country.outputMaxY + 6)} className="fill-[#2f8f68] text-[12px] font-semibold">
+              增加 40X
             </text>
-            <text x={xScale(2.2)} y={yScale((country.outputMaxY + costY) / 2)} className="fill-[#c64861] text-[12px] font-semibold">
-              OC
+            <text x={xScale(45)} y={yScale(country.outputMaxY - 20 * ocX)} className="fill-[#c64861] text-[12px] font-semibold">
+              减少 {round(40 * ocX, 2)}Y
+            </text>
+          </>
+        ) : null}
+
+        {highlightYCost ? (
+          <>
+            <line
+              x1={xScale(country.outputMaxX)}
+              y1={yScale(0)}
+              x2={xScale(country.outputMaxX)}
+              y2={yScale(40)}
+              className="[stroke:#2f8f68] [stroke-width:4]"
+              markerEnd="url(#arrow-green)"
+            />
+            <line
+              x1={xScale(country.outputMaxX)}
+              y1={yScale(40)}
+              x2={xScale(country.outputMaxX - 40 * ocY)}
+              y2={yScale(40)}
+              className="[stroke:#c64861] [stroke-width:4]"
+              markerEnd="url(#arrow-red)"
+            />
+            <text x={xScale(country.outputMaxX - 75)} y={yScale(45)} className="fill-[#2f8f68] text-[12px] font-semibold">
+              增加 40Y
+            </text>
+            <text x={xScale(country.outputMaxX - 90)} y={yScale(35)} className="fill-[#c64861] text-[12px] font-semibold">
+              减少 {round(40 * ocY, 2)}X
             </text>
           </>
         ) : null}
@@ -337,6 +395,9 @@ export default function TradePage() {
   const [termsOfTrade, setTermsOfTrade] = useState<number>(baseline.termsOfTrade);
   const [tradeVolume, setTradeVolume] = useState<number>(baseline.tradeVolume);
   const [hoveredMetric, setHoveredMetric] = useState<MetricKey | null>(null);
+  const isAbsXHovered = hoveredMetric === "advantage-abs-x";
+  const isAbsYHovered = hoveredMetric === "advantage-abs-y";
+  const isAbsHovered = isAbsXHovered || isAbsYHovered;
 
   const activeStep = lessonSteps.find((item) => item.id === step) ?? lessonSteps[0];
   const countryA = countries[0];
@@ -364,14 +425,14 @@ export default function TradePage() {
     y: countryB.outputMaxY - termsOfTrade * safeTradeVolume,
   };
 
-  const aNetGain = {
-    x: round(aConsumption.x - autarkyA.x, 1),
-    y: round(aConsumption.y - autarkyA.y, 1),
-  };
-  const bNetGain = {
-    x: round(bConsumption.x - autarkyB.x, 1),
-    y: round(bConsumption.y - autarkyB.y, 1),
-  };
+  const aNetGain = round(
+    aConsumption.y - countryA.outputMaxY * (1 - aConsumption.x / countryA.outputMaxX),
+    1,
+  );
+  const bNetGain = round(
+    bConsumption.x - countryB.outputMaxX * (1 - bConsumption.y / countryB.outputMaxY),
+    1,
+  );
 
   const rangeMin = Math.max(0, lowerBound - 0.6);
   const rangeMax = upperBound + 0.6;
@@ -384,41 +445,50 @@ export default function TradePage() {
   const metrics =
     step === "advantage" ? (
       <>
-        <MetricCard
-          metricKey="advantage-a-cost"
-          hoveredMetric={hoveredMetric}
-          setHoveredMetric={setHoveredMetric}
-          label="A国机会成本 Cost of 1X"
-          value={`${round(aCostX, 2)} Y`}
-        />
-        <MetricCard
-          metricKey="advantage-b-cost"
-          hoveredMetric={hoveredMetric}
-          setHoveredMetric={setHoveredMetric}
-          label="B国机会成本 Cost of 1X"
-          value={`${round(bCostX, 2)} Y`}
-        />
-        <MetricCard
-          metricKey="advantage-absolute"
-          hoveredMetric={hoveredMetric}
-          setHoveredMetric={setHoveredMetric}
-          label="绝对优势方"
-          value={
-            dataType === "output"
-              ? "A国（两种商品都能生产更多）"
-              : "A国（两种商品都耗费更少资源）"
-          }
-        />
-        <MetricCard
-          metricKey="advantage-comparative"
-          hoveredMetric={hoveredMetric}
-          setHoveredMetric={setHoveredMetric}
-          label="商品 X 的比较优势方"
-          value={aCostX < bCostX ? "A国" : "B国"}
-          accentClassName="text-emerald-700"
-        />
+        <div className="col-span-full grid gap-3 sm:grid-cols-2">
+          <MetricCard
+            metricKey="advantage-abs-x"
+            hoveredMetric={hoveredMetric}
+            setHoveredMetric={setHoveredMetric}
+            label="生产 X 的绝对优势"
+            value={countryA.outputMaxX > countryB.outputMaxX ? "A国" : "B国"}
+          />
+          <MetricCard
+            metricKey="advantage-abs-y"
+            hoveredMetric={hoveredMetric}
+            setHoveredMetric={setHoveredMetric}
+            label="生产 Y 的绝对优势"
+            value={countryA.outputMaxY > countryB.outputMaxY ? "A国" : "B国"}
+          />
+        </div>
+        <div className="col-span-full grid gap-3 sm:grid-cols-2">
+          <MetricCard
+            metricKey="advantage-comp-x"
+            hoveredMetric={hoveredMetric}
+            setHoveredMetric={setHoveredMetric}
+            label="生产 X 的相对优势"
+            value={aCostX < bCostX ? "A国" : "B国"}
+            accentClassName="text-emerald-700"
+          >
+            <p className="mt-1 text-xs text-[var(--muted)]">
+              机会成本更低 (仅需 {round(Math.min(aCostX, bCostX), 2)}Y)
+            </p>
+          </MetricCard>
+          <MetricCard
+            metricKey="advantage-comp-y"
+            hoveredMetric={hoveredMetric}
+            setHoveredMetric={setHoveredMetric}
+            label="生产 Y 的相对优势"
+            value={1 / aCostX < 1 / bCostX ? "A国" : "B国"}
+            accentClassName="text-emerald-700"
+          >
+            <p className="mt-1 text-xs text-[var(--muted)]">
+              机会成本更低 (仅需 {round(Math.min(1 / aCostX, 1 / bCostX), 2)}X)
+            </p>
+          </MetricCard>
+        </div>
       </>
-    ) : step === "terms" ? (
+    ) : (
       <>
         <MetricCard
           metricKey="terms-rate"
@@ -435,53 +505,20 @@ export default function TradePage() {
           </div>
         </MetricCard>
         <MetricCard
-          metricKey="terms-exporter"
-          hoveredMetric={hoveredMetric}
-          setHoveredMetric={setHoveredMetric}
-          label="出口国每单位净获利"
-          value={`${exporterGain >= 0 ? "+" : ""}${exporterGain.toFixed(2)}Y`}
-          accentClassName={exporterGain >= 0 ? "text-emerald-700" : "text-rose-700"}
-        />
-        <MetricCard
-          metricKey="terms-importer"
-          hoveredMetric={hoveredMetric}
-          setHoveredMetric={setHoveredMetric}
-          label="进口国每单位净节省"
-          value={`${importerSaving >= 0 ? "+" : ""}${importerSaving.toFixed(2)}Y`}
-          accentClassName={importerSaving >= 0 ? "text-emerald-700" : "text-rose-700"}
-        />
-      </>
-    ) : (
-      <>
-        <MetricCard
-          metricKey="gains-a-consumption"
-          hoveredMetric={hoveredMetric}
-          setHoveredMetric={setHoveredMetric}
-          label="A国贸易后消费组合"
-          value={`(${round(aConsumption.x, 1)}, ${round(aConsumption.y, 1)})`}
-        />
-        <MetricCard
-          metricKey="gains-b-consumption"
-          hoveredMetric={hoveredMetric}
-          setHoveredMetric={setHoveredMetric}
-          label="B国贸易后消费组合"
-          value={`(${round(bConsumption.x, 1)}, ${round(bConsumption.y, 1)})`}
-        />
-        <MetricCard
           metricKey="gains-a-net"
           hoveredMetric={hoveredMetric}
           setHoveredMetric={setHoveredMetric}
-          label="A国净福利增加 Gains"
-          value={`(+${round(aNetGain.x, 1)}, ${aNetGain.y >= 0 ? "+" : ""}${round(aNetGain.y, 1)})`}
-          accentClassName={aNetGain.x >= 0 && aNetGain.y >= 0 ? "text-emerald-700" : "text-amber-700"}
+          label="A国贸易后可消费量增加 Gains"
+          value={`${aNetGain >= 0 ? "+" : ""}${aNetGain} Y`}
+          accentClassName={aNetGain >= 0 ? "text-emerald-700" : "text-amber-700"}
         />
         <MetricCard
           metricKey="gains-b-net"
           hoveredMetric={hoveredMetric}
           setHoveredMetric={setHoveredMetric}
-          label="B国净福利增加 Gains"
-          value={`(+${round(bNetGain.x, 1)}, ${bNetGain.y >= 0 ? "+" : ""}${round(bNetGain.y, 1)})`}
-          accentClassName={bNetGain.x >= 0 && bNetGain.y >= 0 ? "text-emerald-700" : "text-amber-700"}
+          label="B国贸易后可消费量增加 Gains"
+          value={`${bNetGain >= 0 ? "+" : ""}${bNetGain} X`}
+          accentClassName={bNetGain >= 0 ? "text-emerald-700" : "text-amber-700"}
         />
       </>
     );
@@ -544,14 +581,14 @@ export default function TradePage() {
             <>
               <label className={labelStackClass}>
                 <span className="font-bold">题目数据类型</span>
-                <select
+                <ButtonGroup<DataType>
                   value={dataType}
-                  onChange={(event) => setDataType(event.target.value as DataType)}
-                  className={inputClass}
-                >
-                  <option value="output">产出型 Output</option>
-                  <option value="input">投入型 Input</option>
-                </select>
+                  onChange={(next) => setDataType(next as DataType)}
+                  options={[
+                { value: "output", label: "产出型 Output" },
+                { value: "input", label: "投入型 Input" },
+              ]}
+                />
               </label>
 
               <label className={labelStackClass}>
@@ -566,76 +603,81 @@ export default function TradePage() {
                   className={rangeClass}
                 />
                 <strong className="text-[var(--accent)]">{autarkyShare}%</strong>
+                <p className="m-0 text-sm leading-6 text-[var(--muted)]">资源用于生产X的百分比</p>
               </label>
 
-              <div className="rounded-2xl border border-[var(--line)] bg-white/60 p-4 text-sm leading-6 text-[var(--muted)]">
+              <div
+                className={`rounded-2xl border transition-colors p-4 text-sm leading-6 text-[var(--muted)] ${
+                  isAbsHovered
+                    ? "border-[var(--accent)] bg-[var(--accent)]/5"
+                    : "border-[var(--line)] bg-white/60"
+                }`}
+              >
                 <div className="font-semibold text-[var(--ink)]">当前题型数据</div>
                 {dataType === "output" ? (
                   <div className="mt-2">
-                    <div>A国：最多可产 120X 或 120Y</div>
-                    <div>B国：最多可产 60X 或 90Y</div>
+                    <div>
+                      A国：最多可产 <span className={isAbsXHovered ? "font-bold text-[var(--accent)]" : ""}>120X</span> 或{" "}
+                      <span className={isAbsYHovered ? "font-bold text-[var(--accent)]" : ""}>120Y</span>
+                    </div>
+                    <div>
+                      B国：最多可产 <span className={isAbsXHovered ? "font-bold text-[var(--accent)]" : ""}>80X</span> 或{" "}
+                      <span className={isAbsYHovered ? "font-bold text-[var(--accent)]" : ""}>240Y</span>
+                    </div>
                   </div>
                 ) : (
                   <div className="mt-2">
-                    <div>A国：1X 需 2 小时，1Y 需 2 小时</div>
-                    <div>B国：1X 需 3 小时，1Y 需 2 小时</div>
+                    <div>
+                      A国：1X 需 <span className={isAbsXHovered ? "font-bold text-[var(--accent)]" : ""}>2</span>{" "}
+                      小时，1Y 需 <span className={isAbsYHovered ? "font-bold text-[var(--accent)]" : ""}>2</span>{" "}
+                      小时
+                    </div>
+                    <div>
+                      B国：1X 需 <span className={isAbsXHovered ? "font-bold text-[var(--accent)]" : ""}>3</span>{" "}
+                      小时，1Y 需 <span className={isAbsYHovered ? "font-bold text-[var(--accent)]" : ""}>1</span>{" "}
+                      小时
+                    </div>
                   </div>
                 )}
               </div>
             </>
-          ) : step === "terms" ? (
-            <label className={labelStackClass}>
-              <span className="font-bold">设定贸易条件 Terms of Trade</span>
-              <input
-                type="range"
-                min={rangeMin}
-                max={rangeMax}
-                step="0.01"
-                value={termsOfTrade}
-                onChange={(event) => setTermsOfTrade(Number(event.target.value))}
-                className={rangeClass}
-              />
-              <strong className="text-[var(--accent)]">{round(termsOfTrade, 2)} Y / 1X</strong>
-              <p className="m-0 text-sm leading-6 text-[var(--muted)]">
-                互利区间是 `({round(lowerBound, 2)}, {round(upperBound, 2)})`。滑块超出区间时，至少有一方会觉得不如国内自己生产。
-              </p>
-            </label>
           ) : (
-            <label className={labelStackClass}>
-              <span className="font-bold">贸易交换量 Trade Volume</span>
-              <input
-                type="range"
-                min="0"
-                max={round(maxTradeVolume, 1)}
-                step="0.1"
-                value={safeTradeVolume}
-                onChange={(event) => setTradeVolume(Number(event.target.value))}
-                className={rangeClass}
-              />
-              <strong className="text-[var(--accent)]">{round(safeTradeVolume, 1)} 单位 X</strong>
-              <p className="m-0 text-sm leading-6 text-[var(--muted)]">
-                A 国出口 X，B 国按当前贸易条件拿出 Y 来交换。消费点会沿着贸易后的消费可能性线向 PPC 界外移动。
-              </p>
-            </label>
-          )}
+            <>
+              <label className={labelStackClass}>
+                <span className="font-bold">设定贸易条件 Terms of Trade</span>
+                <input
+                  type="range"
+                  min={rangeMin}
+                  max={rangeMax}
+                  step="0.01"
+                  value={termsOfTrade}
+                  onChange={(event) => setTermsOfTrade(Number(event.target.value))}
+                  className={rangeClass}
+                />
+                <strong className="text-[var(--accent)]">{round(termsOfTrade, 2)} Y / 1X</strong>
+                <p className="m-0 text-sm leading-6 text-[var(--muted)]">
+                  互利区间是 `({round(lowerBound, 2)}, {round(upperBound, 2)})`。
+                </p>
+              </label>
 
-          <button
-            type="button"
-            onClick={() => {
-              setHoveredMetric(null);
-              if (step === "advantage") {
-                setDataType(baseline.dataType);
-                setAutarkyShare(baseline.autarkyShare);
-              } else if (step === "terms") {
-                setTermsOfTrade(baseline.termsOfTrade);
-              } else {
-                setTradeVolume(baseline.tradeVolume);
-              }
-            }}
-            className={primaryButtonClass}
-          >
-            重置
-          </button>
+              <label className={labelStackClass + " mt-6"}>
+                <span className="font-bold">贸易交换量 Trade Volume</span>
+                <input
+                  type="range"
+                  min="0"
+                  max={round(maxTradeVolume, 1)}
+                  step="0.1"
+                  value={safeTradeVolume}
+                  onChange={(event) => setTradeVolume(Number(event.target.value))}
+                  className={rangeClass}
+                />
+                <strong className="text-[var(--accent)]">{round(safeTradeVolume, 1)} 单位 X</strong>
+                <p className="m-0 text-sm leading-6 text-[var(--muted)]">
+                  A 国出口 X，B 国按当前贸易条件拿出 Y 来交换。
+                </p>
+              </label>
+            </>
+          )}
         </aside>
 
         <section className={`${surfaceClass} min-w-0 rounded-[24px] p-4 sm:p-5`}>
@@ -643,196 +685,134 @@ export default function TradePage() {
             <h2 className="text-2xl [font-family:'Iowan_Old_Style','Palatino_Linotype','Book_Antiqua',Georgia,serif]">
               {step === "advantage"
                 ? "生产可能性边界 (A国 vs B国)"
-                : step === "terms"
-                  ? "寻找互利的交换比率"
-                  : "贸易的红利 (Gains from Trade)"}
+                : "贸易条件与贸易红利"}
             </h2>
             <p className="mt-2 text-sm leading-6 text-[var(--muted)]">
               {step === "advantage"
                 ? "比较两国的 PPC 斜率。斜率差异代表机会成本不同，也正是比较优势的来源。"
-                : step === "terms"
-                  ? "拖动指示器，观察贸易条件是否落在两国国内机会成本区间之内。"
-                  : "回到双国 PPC 图，看贸易后消费点如何突破原来自给自足时的国内边界。"}
+                : "调整贸易条件和交换量，看贸易后消费点如何突破原来自给自足时的国内边界。"}
             </p>
           </div>
 
-          {step === "terms" ? (
-            <svg
-              viewBox={`0 0 ${CHART.width} ${CHART.height}`}
-              className={chartSvgClass}
-              aria-label="Terms of trade range chart"
-            >
-              <line
-                x1={CHART.margin.left}
-                y1={CHART.height / 2}
-                x2={CHART.width - CHART.margin.right}
-                y2={CHART.height / 2}
-                className="[stroke:rgba(31,42,55,0.4)] [stroke-width:4]"
-              />
-              <line
-                x1={aBoundX}
-                y1={CHART.height / 2 - 18}
-                x2={aBoundX}
-                y2={CHART.height / 2 + 18}
-                className="[stroke:var(--accent)] [stroke-width:4]"
-              />
-              <line
-                x1={bBoundX}
-                y1={CHART.height / 2 - 18}
-                x2={bBoundX}
-                y2={CHART.height / 2 + 18}
-                className="[stroke:var(--accent-2)] [stroke-width:4]"
-              />
-              <line
-                x1={aBoundX}
-                y1={CHART.height / 2}
-                x2={bBoundX}
-                y2={CHART.height / 2}
-                className="[stroke:rgba(76,183,171,0.34)] [stroke-width:10]"
-              />
-              <circle
-                cx={indicatorX}
-                cy={CHART.height / 2}
-                r="12"
-                className={`${markerStrokeClass} ${mutuallyBeneficial ? "fill-[var(--accent-2)]" : "fill-[var(--accent)]"}`}
-              />
-
-              <text x={aBoundX} y={CHART.height / 2 - 28} textAnchor="middle" className={chartSmallLabelClass}>
-                A 国内成本
-              </text>
-              <text x={bBoundX} y={CHART.height / 2 - 28} textAnchor="middle" className={chartSmallLabelClass}>
-                B 国内成本
-              </text>
-              <text x={indicatorX} y={CHART.height / 2 + 34} textAnchor="middle" className={chartLabelClass}>
-                1X = {round(termsOfTrade, 2)}Y
-              </text>
-              <text x={aBoundX} y={CHART.height / 2 + 58} textAnchor="middle" className={chartSmallLabelClass}>
-                {round(lowerBound, 2)}
-              </text>
-              <text x={bBoundX} y={CHART.height / 2 + 58} textAnchor="middle" className={chartSmallLabelClass}>
-                {round(upperBound, 2)}
-              </text>
-
-              {hoveredMetric === "terms-exporter" ? (
-                <line
-                  x1={Math.min(aBoundX, indicatorX)}
-                  y1={CHART.height / 2}
-                  x2={Math.max(aBoundX, indicatorX)}
-                  y2={CHART.height / 2}
-                  className="[stroke:#2f8f68] [stroke-width:12]"
-                />
-              ) : null}
-
-              {hoveredMetric === "terms-importer" ? (
-                <line
-                  x1={Math.min(indicatorX, bBoundX)}
-                  y1={CHART.height / 2}
-                  x2={Math.max(indicatorX, bBoundX)}
-                  y2={CHART.height / 2}
-                  className="[stroke:#2f8f68] [stroke-width:12]"
-                />
-              ) : null}
-            </svg>
-          ) : (
-            <div className="grid gap-4 lg:grid-cols-2">
-              <CountryPpcChart
-                title="A国"
-                country={countryA}
-                point={
-                  step === "advantage"
-                    ? {
-                        x: autarkyA.x,
-                        y: autarkyA.y,
-                        label: "自给自足点",
-                        glow:
-                          hoveredMetric === "advantage-a-cost" ||
-                          hoveredMetric === "advantage-absolute" ||
-                          hoveredMetric === "advantage-comparative",
-                      }
-                    : {
-                        x: countryA.outputMaxX,
-                        y: 0,
-                        label: "专门化生产点",
-                        glow: hoveredMetric === "gains-a-consumption" || hoveredMetric === "gains-a-net",
-                      }
-                }
-                hovered={
-                  hoveredMetric === "advantage-a-cost" ||
-                  hoveredMetric === "advantage-absolute" ||
-                  hoveredMetric === "advantage-comparative"
-                }
-                costHighlight={hoveredMetric === "advantage-a-cost"}
-                extraPoint={
-                  step === "gains"
-                    ? {
+          <div className="grid gap-4 lg:grid-cols-2">
+            <CountryPpcChart
+              title="A国"
+              country={countryA}
+              point={
+                step === "advantage"
+                  ? {
+                      x: autarkyA.x,
+                      y: autarkyA.y,
+                      label: "自给自足点",
+                      glow: false,
+                    }
+                  : {
+                      x: countryA.outputMaxX,
+                      y: 0,
+                      label: "专门化生产点",
+                      glow: hoveredMetric === "gains-a-consumption" || hoveredMetric === "gains-a-net",
+                    }
+              }
+              hovered={
+                hoveredMetric === "advantage-abs-x" ||
+                hoveredMetric === "advantage-abs-y" ||
+                hoveredMetric === "advantage-comp-x" ||
+                hoveredMetric === "advantage-comp-y"
+              }
+              highlightXPoint={hoveredMetric === "advantage-abs-x"}
+              highlightYPoint={hoveredMetric === "advantage-abs-y"}
+              highlightXCost={hoveredMetric === "advantage-comp-x"}
+              highlightYCost={hoveredMetric === "advantage-comp-y"}
+              extraPoint={
+                step === "trade"
+                  ? {
+                      x: aConsumption.x,
+                      y: aConsumption.y,
+                      label: "消费点",
+                      glow: hoveredMetric === "gains-a-consumption" || hoveredMetric === "gains-a-net",
+                    }
+                  : undefined
+              }
+              cpcLine={
+                step === "trade"
+                  ? [
+                      { x: countryA.outputMaxX, y: 0 },
+                      { x: 0, y: termsOfTrade * countryA.outputMaxX },
+                    ]
+                  : undefined
+              }
+              gainArrows={
+                step === "trade" && hoveredMetric === "gains-a-net"
+                  ? {
+                      autarky: {
                         x: aConsumption.x,
-                        y: aConsumption.y,
-                        label: "消费点",
-                        glow: hoveredMetric === "gains-a-consumption" || hoveredMetric === "gains-a-net",
-                      }
-                    : undefined
-                }
-                cpcLine={
-                  step === "gains"
-                    ? [
-                        { x: countryA.outputMaxX, y: 0 },
-                        { x: 0, y: termsOfTrade * countryA.outputMaxX },
-                      ]
-                    : undefined
-                }
-                gainArrows={
-                  step === "gains" && hoveredMetric === "gains-a-net"
-                    ? { autarky: autarkyA, consumption: aConsumption }
-                    : undefined
-                }
-              />
+                        y: countryA.outputMaxY * (1 - aConsumption.x / countryA.outputMaxX),
+                      },
+                      consumption: aConsumption,
+                    }
+                  : undefined
+              }
+            />
 
-              <CountryPpcChart
-                title="B国"
-                country={countryB}
-                point={
-                  step === "advantage"
-                    ? {
-                        x: autarkyB.x,
-                        y: autarkyB.y,
-                        label: "自给自足点",
-                        glow: hoveredMetric === "advantage-b-cost",
-                      }
-                    : {
-                        x: 0,
-                        y: countryB.outputMaxY,
-                        label: "专门化生产点",
-                        glow: hoveredMetric === "gains-b-consumption" || hoveredMetric === "gains-b-net",
-                      }
-                }
-                hovered={hoveredMetric === "advantage-b-cost"}
-                costHighlight={hoveredMetric === "advantage-b-cost"}
-                extraPoint={
-                  step === "gains"
-                    ? {
-                        x: bConsumption.x,
+            <CountryPpcChart
+              title="B国"
+              country={countryB}
+              point={
+                step === "advantage"
+                  ? {
+                      x: autarkyB.x,
+                      y: autarkyB.y,
+                      label: "自给自足点",
+                      glow: false,
+                    }
+                  : {
+                      x: 0,
+                      y: countryB.outputMaxY,
+                      label: "专门化生产点",
+                      glow: hoveredMetric === "gains-b-consumption" || hoveredMetric === "gains-b-net",
+                    }
+              }
+              hovered={
+                hoveredMetric === "advantage-abs-x" ||
+                hoveredMetric === "advantage-abs-y" ||
+                hoveredMetric === "advantage-comp-x" ||
+                hoveredMetric === "advantage-comp-y"
+              }
+              highlightXPoint={hoveredMetric === "advantage-abs-x"}
+              highlightYPoint={hoveredMetric === "advantage-abs-y"}
+              highlightXCost={hoveredMetric === "advantage-comp-x"}
+              highlightYCost={hoveredMetric === "advantage-comp-y"}
+              extraPoint={
+                step === "trade"
+                  ? {
+                      x: bConsumption.x,
+                      y: bConsumption.y,
+                      label: "消费点",
+                      glow: hoveredMetric === "gains-b-consumption" || hoveredMetric === "gains-b-net",
+                    }
+                  : undefined
+              }
+              cpcLine={
+                step === "trade"
+                  ? [
+                      { x: 0, y: countryB.outputMaxY },
+                      { x: countryB.outputMaxY / Math.max(termsOfTrade, 0.01), y: 0 },
+                    ]
+                  : undefined
+              }
+              gainArrows={
+                step === "trade" && hoveredMetric === "gains-b-net"
+                  ? {
+                      autarky: {
+                        x: countryB.outputMaxX * (1 - bConsumption.y / countryB.outputMaxY),
                         y: bConsumption.y,
-                        label: "消费点",
-                        glow: hoveredMetric === "gains-b-consumption" || hoveredMetric === "gains-b-net",
-                      }
-                    : undefined
-                }
-                cpcLine={
-                  step === "gains"
-                    ? [
-                        { x: 0, y: countryB.outputMaxY },
-                        { x: countryB.outputMaxY / Math.max(termsOfTrade, 0.01), y: 0 },
-                      ]
-                    : undefined
-                }
-                gainArrows={
-                  step === "gains" && hoveredMetric === "gains-b-net"
-                    ? { autarky: autarkyB, consumption: bConsumption }
-                    : undefined
-                }
-              />
-            </div>
-          )}
+                      },
+                      consumption: bConsumption,
+                    }
+                  : undefined
+              }
+            />
+          </div>
 
           <div className="mt-4">
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{metrics}</div>

@@ -11,6 +11,17 @@ export const CHART = {
   margin: { top: 24, right: 24, bottom: 58, left: 72 },
 } as const;
 
+export type ChartDimensions = {
+  width: number;
+  height: number;
+  margin: {
+    top: number;
+    right: number;
+    bottom: number;
+    left: number;
+  };
+};
+
 export function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
@@ -34,23 +45,43 @@ export function makeScale(
 export function getChartScales({
   xMax,
   yMax,
+  equalRatio = false,
+  chart = CHART,
 }: {
   xMax: number;
   yMax: number;
+  equalRatio?: boolean;
+  chart?: ChartDimensions;
 }): {
   plotWidth: number;
   plotHeight: number;
   xScale: ScaleFn;
   yScale: ScaleFn;
 } {
-  const plotWidth = CHART.width - CHART.margin.left - CHART.margin.right;
-  const plotHeight = CHART.height - CHART.margin.top - CHART.margin.bottom;
+  const availableWidth = chart.width - chart.margin.left - chart.margin.right;
+  const availableHeight = chart.height - chart.margin.top - chart.margin.bottom;
+
+  let plotWidth = availableWidth;
+  let plotHeight = availableHeight;
+
+  if (equalRatio) {
+    const unitX = availableWidth / xMax;
+    const unitY = availableHeight / yMax;
+    const unit = Math.min(unitX, unitY);
+    plotWidth = unit * xMax;
+    plotHeight = unit * yMax;
+  }
 
   return {
     plotWidth,
     plotHeight,
-    xScale: makeScale(0, xMax, CHART.margin.left, CHART.margin.left + plotWidth),
-    yScale: makeScale(0, yMax, CHART.height - CHART.margin.bottom, CHART.margin.top),
+    xScale: makeScale(0, xMax, chart.margin.left, chart.margin.left + plotWidth),
+    yScale: makeScale(
+      0,
+      yMax,
+      chart.height - chart.margin.bottom,
+      chart.height - chart.margin.bottom - plotHeight,
+    ),
   };
 }
 

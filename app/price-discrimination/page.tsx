@@ -29,10 +29,12 @@ import {
   rangeClass,
   surfaceClass,
 } from "../../components/ui-classes";
+import { ButtonGroup } from "../../components/button-group";
 
 type LessonStep = "baseline" | "segmented" | "perfect";
 type SegmentMode = "two" | "three";
 type PerfectMode = "off" | "on";
+type PerfectWelfareOverlay = "cs" | "ps" | "welfare";
 type MetricKey =
   | "base-qm"
   | "base-cs"
@@ -43,9 +45,8 @@ type MetricKey =
   | "seg-dwl"
   | "perfect-q"
   | "perfect-cs"
-  | "perfect-profit"
-  | "perfect-dwl"
-  | "perfect-efficiency";
+  | "perfect-ps"
+  | "perfect-welfare";
 
 const lessonSteps: Array<{
   id: LessonStep;
@@ -57,12 +58,12 @@ const lessonSteps: Array<{
 }> = [
   {
     id: "baseline",
-    title: "步骤一：单一价格垄断基准",
-    summary: "先回到统一定价的垄断基准线，看到被留给消费者的剩余和 DWL。",
+    title: "步骤一：为什么 MR=MC 时经济利润不是最大的？",
+    summary: "先校准统一定价基准：MR=MC 定产量，利润还要回到需求曲线和 ATC 计算。",
     description:
-      "当垄断者只能收取一个统一价格时，它既拿不走所有消费者剩余，也会因为价格太高而放弃一部分本可发生的交易。这个基准图是后面理解价格歧视的锚点。",
-    chartTitle: "统一定价与剩余切分",
-    chartSubtitle: "拖动统一价格线，观察利润、消费者剩余和无谓损失如何一起重排。",
+      "如果拖动价格时看到经济利润没有在 MR=MC 附近最大，通常是因为还停在试探价格，或把 MR=MC 当成了直接比较利润高度的规则。MR=MC 只是在边际上锁定最优产量；总经济利润仍然按 (P-ATC)×Q 计算，其中 P 要从需求曲线读出。",
+    chartTitle: "MR=MC 与经济利润校准",
+    chartSubtitle: "拖动统一价格线，对比当前产量和 MR=MC 产量；绿色矩形才是总经济利润。",
   },
   {
     id: "segmented",
@@ -75,20 +76,21 @@ const lessonSteps: Array<{
   },
   {
     id: "perfect",
-    title: "步骤三：完全价格歧视",
-    summary: "把价格歧视推到极致，观察 MR 与 D 重合、CS 与 DWL 同时归零。",
+    title: "步骤三：完全价格歧视下的福利分配",
+    summary: "改看消费者剩余、生产者剩余与社会总福利。",
     description:
-      "在完全价格歧视下，企业能对每一个单位都收取消费者的最高愿付价格。于是多卖一单位不再需要给前面所有单位降价，MR 曲线会直接与 D 曲线重合。产量推进到社会最优，但所有消费者剩余也会被企业彻底拿走。",
-    chartTitle: "完全价格歧视的终极形态",
-    chartSubtitle: "打开 Perfect Price Discrimination，观察 MR 曲线旋转到需求曲线上，DWL 和 CS 同时清零。",
+      "在完全价格歧视下，企业能对每一个单位都收取消费者的最高愿付价格。于是多卖一单位不再需要给前面所有单位降价，MR 曲线会直接与 D 曲线重合。图中只比较消费者剩余、生产者剩余与社会总福利。",
+    chartTitle: "完全价格歧视下的福利阴影",
+    chartSubtitle: "打开 Perfect Price Discrimination，观察 MR 曲线旋转到需求曲线上，以及福利如何在消费者和生产者之间重新分配。",
   },
 ];
 
 const baseline = {
   step: "baseline" as LessonStep,
-  singlePrice: 70,
+  singlePrice: 67,
   segmentMode: "two" as SegmentMode,
   perfectMode: "on" as PerfectMode,
+  perfectWelfareOverlays: ["cs", "ps", "welfare"] as PerfectWelfareOverlay[],
 };
 
 const X_MAX = 36;
@@ -113,15 +115,11 @@ function marginalCost(quantity: number): number {
 }
 
 function averageTotalCost(quantity: number): number {
-  return 30 + 200 / quantity + 0.3 * quantity;
+  return 20 + 200 / quantity + 0.5 * quantity;
 }
 
-function totalCost(quantity: number): number {
-  return 30 * quantity + 200 + 0.3 * quantity * quantity;
-}
-
-function totalRevenuePerfect(quantity: number): number {
-  return DEMAND_INTERCEPT * quantity - 0.5 * DEMAND_SLOPE * quantity * quantity;
+function totalSurplus(quantity: number): number {
+  return (DEMAND_INTERCEPT - 20) * quantity - 0.5 * (DEMAND_SLOPE + 1) * quantity * quantity;
 }
 
 function buildCurve(
@@ -239,6 +237,9 @@ export default function PriceDiscriminationPage() {
   const [singlePrice, setSinglePrice] = useState<number>(baseline.singlePrice);
   const [segmentMode, setSegmentMode] = useState<SegmentMode>(baseline.segmentMode);
   const [perfectMode, setPerfectMode] = useState<PerfectMode>(baseline.perfectMode);
+  const [perfectWelfareOverlays, setPerfectWelfareOverlays] = useState<PerfectWelfareOverlay[]>(
+    baseline.perfectWelfareOverlays,
+  );
   const [hoveredMetric, setHoveredMetric] = useState<MetricKey | null>(null);
 
   const activeStep = lessonSteps.find((item) => item.id === step) ?? lessonSteps[0];
@@ -251,7 +252,6 @@ export default function PriceDiscriminationPage() {
 
   const monopolyQ = (DEMAND_INTERCEPT - 20) / (2 * DEMAND_SLOPE + 1);
   const monopolyP = demandPrice(monopolyQ);
-  const monopolyATC = averageTotalCost(monopolyQ);
   const socialQ = (DEMAND_INTERCEPT - 20) / (DEMAND_SLOPE + 1);
 
   const baselinePrice = clamp(singlePrice, 40, 90);
@@ -261,6 +261,9 @@ export default function PriceDiscriminationPage() {
   const baselineCS = 0.5 * (DEMAND_INTERCEPT - baselinePrice) * baselineQ;
   const baselineDwlHeight = Math.max(0, demandPrice(baselineQ) - marginalCost(baselineQ));
   const baselineDWL = 0.5 * baselineDwlHeight * Math.max(0, socialQ - baselineQ);
+  const baselineMarginalGap = marginalRevenue(baselineQ) - marginalCost(baselineQ);
+  const monopolyATC = averageTotalCost(monopolyQ);
+  const monopolyProfit = (monopolyP - monopolyATC) * monopolyQ;
 
   const baselineProfitArea =
     baselineQ > 0
@@ -310,17 +313,16 @@ export default function PriceDiscriminationPage() {
   const perfectOn = perfectMode === "on";
   const perfectQ = perfectOn ? socialQ : monopolyQ;
   const perfectCS = perfectOn ? 0 : 0.5 * (DEMAND_INTERCEPT - monopolyP) * monopolyQ;
-  const perfectDWL = perfectOn ? 0 : 0.5 * (demandPrice(monopolyQ) - marginalCost(monopolyQ)) * (socialQ - monopolyQ);
-  const perfectProfit = perfectOn
-    ? totalRevenuePerfect(socialQ) - totalCost(socialQ)
-    : (monopolyP - monopolyATC) * monopolyQ;
-  const perfectProfitArea = perfectOn
-    ? areaBetweenCurves(0, socialQ, 0.1, demandPrice, (value) => averageTotalCost(Math.max(value, 1)), scales.xScale, scales.yScale)
-    : rectangleArea(0, monopolyQ, monopolyP, monopolyATC, scales.xScale, scales.yScale);
+  const perfectPS = perfectOn ? totalSurplus(socialQ) : (monopolyP - 20) * monopolyQ - 0.5 * monopolyQ * monopolyQ;
+  const perfectWelfare = perfectCS + perfectPS;
+  const perfectWelfareArea = areaBetweenCurves(0, perfectQ, 0.1, demandPrice, marginalCost, scales.xScale, scales.yScale);
+  const perfectPsArea = perfectOn
+    ? areaBetweenCurves(0, socialQ, 0.1, demandPrice, marginalCost, scales.xScale, scales.yScale)
+    : areaBetweenCurves(0, monopolyQ, 0.1, () => monopolyP, marginalCost, scales.xScale, scales.yScale);
   const perfectCsArea = perfectOn ? null : areaBetweenCurves(0, monopolyQ, 0.1, demandPrice, () => monopolyP, scales.xScale, scales.yScale);
-  const perfectDwlArea = perfectOn
-    ? null
-    : areaBetweenCurves(monopolyQ, socialQ, 0.1, demandPrice, marginalCost, scales.xScale, scales.yScale);
+  const showPerfectCS = perfectWelfareOverlays.includes("cs");
+  const showPerfectPS = perfectWelfareOverlays.includes("ps");
+  const showPerfectWelfare = perfectWelfareOverlays.includes("welfare");
   const warningX = clamp(scales.xScale((monopolyQ + socialQ) / 2), CHART.margin.left + 120, CHART.width - CHART.margin.right - 120);
 
   const metrics =
@@ -404,34 +406,26 @@ export default function PriceDiscriminationPage() {
           setHoveredMetric={setHoveredMetric}
           label="消费者剩余 CS"
           value={round(perfectCS, 2).toFixed(2)}
-          accentClassName={perfectOn ? "text-rose-700" : "text-sky-700"}
+          accentClassName="text-rose-700"
         />
         <MetricCard
-          metricKey="perfect-profit"
+          metricKey="perfect-ps"
           hoveredMetric={hoveredMetric}
           setHoveredMetric={setHoveredMetric}
-          label="总经济利润 Total Profit"
-          value={round(perfectProfit, 2).toFixed(2)}
+          label="生产者剩余 PS"
+          value={round(perfectPS, 2).toFixed(2)}
           accentClassName="text-emerald-700"
         />
         <MetricCard
-          metricKey="perfect-dwl"
+          metricKey="perfect-welfare"
           hoveredMetric={hoveredMetric}
           setHoveredMetric={setHoveredMetric}
-          label="无谓损失 DWL"
-          value={round(perfectDWL, 2).toFixed(2)}
-          accentClassName={perfectOn ? "text-emerald-700" : "text-rose-700"}
-        />
-        <MetricCard
-          metricKey="perfect-efficiency"
-          hoveredMetric={hoveredMetric}
-          setHoveredMetric={setHoveredMetric}
-          label="分配效率状态"
-          value={perfectOn ? "已实现 (P_last = MC)" : "未实现"}
-          accentClassName={perfectOn ? "text-emerald-700" : "text-amber-700"}
+          label="社会总福利 Total Welfare"
+          value={round(perfectWelfare, 2).toFixed(2)}
+          accentClassName="text-stone-700"
         >
           <div className="mt-2">
-            {statusPill(perfectOn ? "good" : "warn", perfectOn ? "Allocatively Efficient" : "Single-price Monopoly")}
+            {statusPill(perfectOn ? "good" : "warn", perfectOn ? "社会总福利最大" : "仍低于社会最优")}
           </div>
         </MetricCard>
       </>
@@ -456,7 +450,7 @@ export default function PriceDiscriminationPage() {
             垄断与价格歧视
           </h1>
           <p className="max-w-4xl text-base leading-7 text-[var(--muted)]">
-            从统一定价出发，看分段定价如何吞掉消费者剩余与 DWL，再把价格歧视推到极限，观察 `MR = D`、`CS = 0`、`DWL = 0` 的反直觉结果。
+            从统一定价出发，看分段定价如何改变消费者剩余与福利损失，再把价格歧视推到极限，观察 `MR = D` 下的福利重新分配。
           </p>
         </div>
       </header>
@@ -491,43 +485,71 @@ export default function PriceDiscriminationPage() {
       <main className="grid gap-5 xl:grid-cols-[320px_minmax(0,1fr)]">
         <aside className={`${surfaceClass} rounded-[24px] p-6`}>
           {step === "baseline" ? (
-            <label className={labelStackClass}>
-              <span className="font-bold">试探性统一价格</span>
-              <input
-                type="range"
-                min="40"
-                max="90"
-                step="1"
-                value={singlePrice}
-                onChange={(event) => setSinglePrice(Number(event.target.value))}
-                className={rangeClass}
-              />
-              <strong className="text-[var(--accent)]">{singlePrice}</strong>
-            </label>
+            <>
+              <label className={labelStackClass}>
+                <span className="font-bold">试探性统一价格</span>
+                <input
+                  type="range"
+                  min="40"
+                  max="90"
+                  step="1"
+                  value={singlePrice}
+                  onChange={(event) => setSinglePrice(Number(event.target.value))}
+                  className={rangeClass}
+                />
+                <strong className="text-[var(--accent)]">{singlePrice}</strong>
+              </label>
+
+              <div className="rounded-2xl border border-[var(--line)] bg-white/70 p-4 text-sm leading-6 text-[var(--muted)]">
+                <div className="mb-2 font-bold text-[var(--ink)]">判断顺序</div>
+                <p>
+                  先用 MR=MC 找 Q，再向上读需求曲线得到 P，最后用 (P-ATC)×Q 算总经济利润。当前试探点的 MR-MC =
+                  <strong className="mx-1 text-[var(--accent)]">{round(baselineMarginalGap, 2).toFixed(2)}</strong>，
+                  MR=MC 处利润约为
+                  <strong className="mx-1 text-emerald-700">{round(monopolyProfit, 2).toFixed(2)}</strong>。
+                </p>
+              </div>
+            </>
           ) : step === "segmented" ? (
             <label className={labelStackClass}>
               <span className="font-bold">价格阶梯数量</span>
-              <select
+              <ButtonGroup<SegmentMode>
                 value={segmentMode}
-                onChange={(event) => setSegmentMode(event.target.value as SegmentMode)}
-                className={inputClass}
-              >
-                <option value="two">2个价格组 (如成人/学生)</option>
-                <option value="three">3个价格组</option>
-              </select>
+                onChange={(next) => setSegmentMode(next as SegmentMode)}
+                options={[
+                { value: "two", label: "2个价格组 (如成人/学生)" },
+                { value: "three", label: "3个价格组" },
+              ]}
+              />
             </label>
           ) : (
-            <label className={labelStackClass}>
-              <span className="font-bold">开启完全杀熟</span>
-              <select
-                value={perfectMode}
-                onChange={(event) => setPerfectMode(event.target.value as PerfectMode)}
-                className={inputClass}
-              >
-                <option value="off">关闭</option>
-                <option value="on">开启</option>
-              </select>
-            </label>
+            <>
+              <label className={labelStackClass}>
+                <span className="font-bold">开启完全杀熟</span>
+                <ButtonGroup<PerfectMode>
+                  value={perfectMode}
+                  onChange={(next) => setPerfectMode(next as PerfectMode)}
+                  options={[
+                    { value: "off", label: "关闭" },
+                    { value: "on", label: "开启" },
+                  ]}
+                />
+              </label>
+
+              <div className={labelStackClass}>
+                <span className="font-bold">福利面积展示</span>
+                <ButtonGroup<PerfectWelfareOverlay, true>
+                  multiple
+                  value={perfectWelfareOverlays}
+                  onChange={(next) => setPerfectWelfareOverlays(next as PerfectWelfareOverlay[])}
+                  options={[
+                    { value: "cs", label: "消费者剩余（红色）" },
+                    { value: "ps", label: "生产者剩余（绿色）" },
+                    { value: "welfare", label: "社会总福利（阴影线）" },
+                  ]}
+                />
+              </div>
+            </>
           )}
 
           <button
@@ -540,6 +562,7 @@ export default function PriceDiscriminationPage() {
                 setSegmentMode(baseline.segmentMode);
               } else {
                 setPerfectMode(baseline.perfectMode);
+                setPerfectWelfareOverlays(baseline.perfectWelfareOverlays);
               }
             }}
             className={primaryButtonClass}
@@ -558,19 +581,30 @@ export default function PriceDiscriminationPage() {
             </div>
             {step === "perfect" && perfectOn ? (
               <div className="inline-flex animate-pulse rounded-full bg-emerald-100 px-4 py-2 text-sm font-semibold text-emerald-700">
-                MR = D, CS = 0, DWL = 0
+                MR = D, CS = 0, Total Welfare 最大
               </div>
             ) : null}
           </div>
 
-          {step === "perfect" && (hoveredMetric === "perfect-dwl" || hoveredMetric === "perfect-efficiency") ? (
-            <div className="mb-4 inline-flex rounded-full bg-amber-100 px-4 py-2 text-sm font-semibold text-amber-700">
-              效率实现了，但消费者剩余被完全榨干
+          {step === "perfect" && hoveredMetric === "perfect-welfare" ? (
+            <div className="mb-4 inline-flex rounded-full bg-stone-100 px-4 py-2 text-sm font-semibold text-stone-700">
+              阴影线表示消费者剩余与生产者剩余合计
             </div>
           ) : null}
 
           <div className="overflow-hidden rounded-[24px] border border-[var(--line)] bg-white/75 p-3 sm:p-4">
             <svg viewBox={`0 0 ${CHART.width} ${CHART.height}`} className={chartSvgClass} role="img">
+              <defs>
+                <pattern
+                  id="perfect-welfare-hatch"
+                  width="8"
+                  height="8"
+                  patternUnits="userSpaceOnUse"
+                  patternTransform="rotate(45)"
+                >
+                  <line x1="0" y1="0" x2="0" y2="8" stroke="rgba(31,42,55,0.48)" strokeWidth="2" />
+                </pattern>
+              </defs>
               <ChartFrame xMax={X_MAX} yMax={Y_MAX} xLabel="产量 (Quantity, Q)" yLabel="价格与成本 (Price / Cost)" />
 
               {step === "baseline" && baselineCsArea ? (
@@ -623,24 +657,33 @@ export default function PriceDiscriminationPage() {
                 />
               ) : null}
 
-              {step === "perfect" && perfectCsArea ? (
-                <path d={areaPointsToPath(perfectCsArea)} fill="rgba(59,130,246,0.16)" />
-              ) : null}
-              {step === "perfect" && perfectDwlArea ? (
-                <path d={areaPointsToPath(perfectDwlArea)} fill="rgba(239,68,68,0.18)" />
-              ) : null}
-              {step === "perfect" && perfectProfitArea ? (
+              {step === "perfect" && showPerfectPS && perfectPsArea ? (
                 <path
-                  d={areaPointsToPath(perfectProfitArea)}
-                  fill="rgba(34,197,94,0.2)"
-                  className={hoveredMetric === "perfect-profit" ? "animate-pulse" : ""}
+                  d={areaPointsToPath(perfectPsArea)}
+                  fill="rgba(34,197,94,0.16)"
+                  className={hoveredMetric === "perfect-ps" ? "animate-pulse" : ""}
+                />
+              ) : null}
+              {step === "perfect" && showPerfectCS && perfectCsArea ? (
+                <path
+                  d={areaPointsToPath(perfectCsArea)}
+                  fill="rgba(239,68,68,0.16)"
+                  className={hoveredMetric === "perfect-cs" ? "animate-pulse" : ""}
+                />
+              ) : null}
+              {step === "perfect" && showPerfectWelfare ? (
+                <path
+                  d={areaPointsToPath(perfectWelfareArea)}
+                  fill="url(#perfect-welfare-hatch)"
+                  stroke="rgba(31,42,55,0.18)"
+                  className={hoveredMetric === "perfect-welfare" ? "animate-pulse" : ""}
                 />
               ) : null}
 
               <path
                 d={linePointsToPath(demandCurve)}
                 className={`${curveClass} ${step === "perfect" && perfectOn ? "stroke-[5]" : ""}`}
-                stroke="rgba(59,130,246,0.94)"
+                stroke={step === "perfect" ? "rgba(239,68,68,0.94)" : "rgba(59,130,246,0.94)"}
               />
               {step !== "perfect" || !perfectOn ? (
                 <path
@@ -656,10 +699,38 @@ export default function PriceDiscriminationPage() {
                 />
               )}
               <path d={linePointsToPath(mcCurve)} className={`${curveClass} [stroke:#0f766e]`} />
-              <path d={linePointsToPath(atcCurve)} className={`${curveClass} [stroke:#6366f1]`} />
+              {step !== "perfect" ? <path d={linePointsToPath(atcCurve)} className={`${curveClass} [stroke:#6366f1]`} /> : null}
 
               {step === "baseline" ? (
                 <>
+                  <line
+                    x1={scales.xScale(monopolyQ)}
+                    y1={scales.yScale(0)}
+                    x2={scales.xScale(monopolyQ)}
+                    y2={scales.yScale(monopolyP)}
+                    className={`${dashedClass} [stroke:#16a34a] [stroke-width:3]`}
+                  />
+                  <circle
+                    cx={scales.xScale(monopolyQ)}
+                    cy={scales.yScale(marginalCost(monopolyQ))}
+                    r="7"
+                    className={`${markerStrokeClass} ${pointMarkerClass}`}
+                  />
+                  <text
+                    x={scales.xScale(monopolyQ) + 10}
+                    y={scales.yScale(marginalCost(monopolyQ)) + 4}
+                    className="fill-emerald-700 text-[12px] font-semibold"
+                  >
+                    MR=MC
+                  </text>
+                  <text
+                    x={scales.xScale(monopolyQ)}
+                    y={scales.yScale(0) + 36}
+                    textAnchor="middle"
+                    className="fill-emerald-700 text-[12px] font-semibold"
+                  >
+                    Q*
+                  </text>
                   <line
                     x1={scales.xScale(0)}
                     y1={scales.yScale(baselinePrice)}
@@ -734,7 +805,7 @@ export default function PriceDiscriminationPage() {
                   </text>
                   {perfectOn ? (
                     <>
-                      <text x={scales.xScale(12)} y={scales.yScale(demandPrice(12) + 2)} className="fill-emerald-700 text-[13px] font-semibold">
+                      <text x={scales.xScale(12)} y={scales.yScale(demandPrice(12) + 2)} className="fill-rose-700 text-[13px] font-semibold">
                         MR = D
                       </text>
                       <rect
@@ -747,14 +818,18 @@ export default function PriceDiscriminationPage() {
                         stroke="rgba(34,197,94,0.34)"
                       />
                       <text x={warningX} y={50} textAnchor="middle" className="fill-[var(--ink)] text-[12px] font-semibold">
-                        P_last = MC and DWL disappears
+                        P_last = MC and Total Welfare is maximized
                       </text>
                     </>
                   ) : null}
                 </>
               ) : null}
 
-              <text x={scales.xScale(10)} y={scales.yScale(demandPrice(10) + 2)} className={chartLabelClass}>
+              <text
+                x={scales.xScale(10)}
+                y={scales.yScale(demandPrice(10) + 2)}
+                className={step === "perfect" ? "fill-rose-700 text-[13px] font-semibold" : chartLabelClass}
+              >
                 D
               </text>
               <text x={scales.xScale(13)} y={scales.yScale(marginalRevenue(13) - 4)} className={chartLabelClass}>
@@ -763,13 +838,15 @@ export default function PriceDiscriminationPage() {
               <text x={scales.xScale(26)} y={scales.yScale(marginalCost(26) + 2)} className={chartLabelClass}>
                 MC
               </text>
-              <text x={scales.xScale(21)} y={scales.yScale(averageTotalCost(21) + 2)} className={chartLabelClass}>
-                ATC
-              </text>
+              {step !== "perfect" ? (
+                <text x={scales.xScale(21)} y={scales.yScale(averageTotalCost(21) + 2)} className={chartLabelClass}>
+                  ATC
+                </text>
+              ) : null}
             </svg>
           </div>
 
-          <div className={`mt-5 grid gap-3 ${step === "perfect" ? "md:grid-cols-2 xl:grid-cols-5" : "md:grid-cols-2 xl:grid-cols-4"}`}>
+          <div className={`mt-5 grid gap-3 ${step === "perfect" ? "md:grid-cols-3" : "md:grid-cols-2 xl:grid-cols-4"}`}>
             {metrics}
           </div>
         </section>

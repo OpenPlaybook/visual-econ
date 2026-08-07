@@ -10,6 +10,7 @@ import {
   primaryButtonClass,
   surfaceClass,
 } from "../../components/ui-classes";
+import { ButtonGroup } from "../../components/button-group";
 
 type LessonStep = "matrix" | "dominant" | "nash";
 type ScenarioId = "pricing" | "advertising";
@@ -508,45 +509,45 @@ export default function GameTheoryPage() {
         <aside className={`${surfaceClass} rounded-[24px] p-6`}>
           <label className={labelStackClass}>
             <span className="font-bold">经典博弈场景</span>
-            <select
+            <ButtonGroup<ScenarioId>
               value={scenarioId}
-              onChange={(event) => {
+              onChange={(next) => {
                 setHoveredMetric(null);
                 setHoveredCell(null);
-                setScenarioId(event.target.value as ScenarioId);
+                setScenarioId(next);
                 setSelectedCell({ row: 0, col: 0 });
               }}
-              className={inputClass}
-            >
-              <option value="pricing">定价博弈 (高价 / 低价)</option>
-              <option value="advertising">广告博弈 (做广告 / 不做广告)</option>
-            </select>
+              options={[
+                { value: "pricing", label: "定价博弈 (高价 / 低价)" },
+                { value: "advertising", label: "广告博弈 (做广告 / 不做广告)" },
+              ]}
+            />
           </label>
 
           {step === "dominant" ? (
             <>
               <label className={labelStackClass}>
                 <span className="font-bold">视角切换</span>
-                <select
+                <ButtonGroup<Perspective>
                   value={perspective}
-                  onChange={(event) => setPerspective(event.target.value as Perspective)}
-                  className={inputClass}
-                >
-                  <option value="A">分析企业 A</option>
-                  <option value="B">分析企业 B</option>
-                </select>
+                  onChange={setPerspective}
+                  options={[
+                    { value: "A", label: "分析企业 A" },
+                    { value: "B", label: "分析企业 B" },
+                  ]}
+                />
               </label>
 
               <label className={labelStackClass}>
                 <span className="font-bold">假设对手行动</span>
-                <select
+                <ButtonGroup<OpponentMove>
                   value={opponentMove}
-                  onChange={(event) => setOpponentMove(Number(event.target.value) as OpponentMove)}
-                  className={inputClass}
-                >
-                  <option value={0}>假设对手选策略一</option>
-                  <option value={1}>假设对手选策略二</option>
-                </select>
+                  onChange={setOpponentMove}
+                  options={[
+                    { value: 0, label: "假设对手选策略一" },
+                    { value: 1, label: "假设对手选策略二" },
+                  ]}
+                />
               </label>
             </>
           ) : null}
@@ -554,15 +555,15 @@ export default function GameTheoryPage() {
           {step === "nash" ? (
             <label className={labelStackClass}>
               <span className="font-bold">策略状态模拟</span>
-              <select
+              <ButtonGroup<SimulationMode>
                 value={simulationMode}
-                onChange={(event) => setSimulationMode(event.target.value as SimulationMode)}
-                className={inputClass}
-              >
-                <option value="nash">寻找纳什均衡</option>
-                <option value="collusion">达成共谋</option>
-                <option value="cheating">单方背叛</option>
-              </select>
+                onChange={setSimulationMode}
+                options={[
+                  { value: "nash", label: "寻找纳什均衡" },
+                  { value: "collusion", label: "达成共谋" },
+                  { value: "cheating", label: "单方背叛" },
+                ]}
+              />
             </label>
           ) : null}
 
@@ -642,7 +643,7 @@ export default function GameTheoryPage() {
               </svg>
 
               <div className="absolute inset-0 grid grid-cols-[120px_repeat(2,minmax(0,1fr))] grid-rows-[82px_repeat(2,minmax(0,1fr))] gap-3">
-                <div className="flex items-end justify-start rounded-[20px] border border-[var(--line)] bg-white/80 p-4 text-sm font-semibold text-[var(--muted)]">
+                <div className="flex items-end justify-start whitespace-nowrap rounded-[20px] border border-[var(--line)] bg-white/80 p-4 text-xs font-semibold text-[var(--muted)]">
                   企业 A \ 企业 B
                 </div>
 

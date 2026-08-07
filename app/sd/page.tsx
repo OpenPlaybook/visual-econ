@@ -35,7 +35,6 @@ import {
 } from "../../components/ui-classes";
 
 type LessonStep = "equilibrium" | "adjustment" | "policy";
-type SurplusView = "none" | "cs" | "ps" | "total";
 type ShockType =
   | "none"
   | "demand-increase"
@@ -48,6 +47,7 @@ type MetricKey =
   | "eq-qe"
   | "eq-cs"
   | "eq-ps"
+  | "eq-total"
   | "adj-qd"
   | "adj-qs"
   | "adj-gap"
@@ -56,6 +56,12 @@ type MetricKey =
   | "policy-pp"
   | "policy-gov"
   | "policy-dwl";
+
+type SurplusConfig = {
+  cs: boolean;
+  ps: boolean;
+  total: boolean;
+};
 
 type Equilibrium = {
   q: number;
@@ -93,11 +99,11 @@ const lessonSteps: Array<{
 
 const baseline = {
   step: "equilibrium" as LessonStep,
-  surplusView: "total" as SurplusView,
+  surplusConfig: { cs: true, ps: true, total: true } as SurplusConfig,
   trialPrice: 50,
   shockType: "none" as ShockType,
-  policyType: "free" as PolicyType,
-  policyLevel: 50,
+  policyTypes: ["free"] as PolicyType[],
+  policyLevel: 0,
 };
 
 const AXIS_MAX = 100;
@@ -152,8 +158,11 @@ function buildLinePoints(
   yScale: (value: number) => number,
 ): Point[] {
   const points: Point[] = [];
-  for (let q = 0; q <= AXIS_MAX; q += 2) {
-    points.push({ x: xScale(q), y: yScale(fn(q)) });
+  for (let q = 0; q <= AXIS_MAX; q += 0.5) {
+    const p = fn(q);
+    if (p >= 0 && p <= AXIS_MAX) {
+      points.push({ x: xScale(q), y: yScale(p) });
+    }
   }
   return points;
 }
@@ -211,26 +220,41 @@ function MetricCard({
 
 export default function SupplyDemandInterventionPage() {
   const [step, setStep] = useState<LessonStep>(baseline.step);
-  const [surplusView, setSurplusView] = useState<SurplusView>(baseline.surplusView);
+  const [surplusConfig, setSurplusConfig] = useState<SurplusConfig>({
+    cs: true,
+    ps: true,
+    total: true,
+  });
+  const [tradeQ, setTradeQ] = useState<number>(50);
+  const [tradeP, setTradeP] = useState<number>(50);
+  const [baseEqQ] = useState<number>(50);
+  const [baseEqP] = useState<number>(50);
+
   const [trialPrice, setTrialPrice] = useState<number>(baseline.trialPrice);
   const [shockType, setShockType] = useState<ShockType>(baseline.shockType);
-  const [policyType, setPolicyType] = useState<PolicyType>(baseline.policyType);
+  const [policyTypes, setPolicyTypes] = useState<PolicyType[]>(baseline.policyTypes);
   const [policyLevel, setPolicyLevel] = useState<number>(baseline.policyLevel);
   const [hoveredMetric, setHoveredMetric] = useState<MetricKey | null>(null);
 
-  const activeStep = lessonSteps.find((item) => item.id === step) ?? lessonSteps[0];
-  const { xScale, yScale } = getChartScales({ xMax: AXIS_MAX, yMax: AXIS_MAX });
+  const primaryPolicy = policyTypes.find((t) => t !== "free") || "free";
 
-  const baseEq = solveEquilibrium(BASE_DEMAND_INTERCEPT, BASE_SUPPLY_INTERCEPT);
-  const eqCS = consumerSurplus(baseEq.q, baseEq.p, BASE_DEMAND_INTERCEPT);
-  const eqPS = producerSurplus(baseEq.q, baseEq.p, BASE_SUPPLY_INTERCEPT);
+  const activeStep = lessonSteps.find((item) => item.id === step) ?? lessonSteps[0];
+  const { xScale, yScale: rawYScale } = getChartScales({ xMax: AXIS_MAX, yMax: AXIS_MAX });
+  const yScale = (val: number) => rawYScale(Math.max(0, Math.min(AXIS_MAX, val)));
+
+  const currentDemandIntercept = baseEqP + baseEqQ;
+  const currentSupplyIntercept = baseEqP - baseEqQ;
+
+  const baseEq = { q: baseEqQ, p: baseEqP };
+  const eqCS = consumerSurplus(tradeQ, tradeP, currentDemandIntercept);
+  const eqPS = producerSurplus(tradeQ, tradeP, currentSupplyIntercept);
 
   const demandShock =
     shockType === "demand-increase" ? SHIFT_SIZE : shockType === "demand-decrease" ? -SHIFT_SIZE : 0;
   const supplyShock =
     shockType === "supply-increase" ? -SHIFT_SIZE : shockType === "supply-decrease" ? SHIFT_SIZE : 0;
-  const activeDemandIntercept = BASE_DEMAND_INTERCEPT + demandShock;
-  const activeSupplyIntercept = BASE_SUPPLY_INTERCEPT + supplyShock;
+  const activeDemandIntercept = currentDemandIntercept + demandShock;
+  const activeSupplyIntercept = currentSupplyIntercept + supplyShock;
   const activeEq = solveEquilibrium(activeDemandIntercept, activeSupplyIntercept);
 
   const qd = demandQuantity(trialPrice, activeDemandIntercept);
@@ -255,47 +279,43 @@ export default function SupplyDemandInterventionPage() {
   let govValue = 0;
   let policyDwl = 0;
   let legalPrice = policyLevel;
-  let shiftedSupplyIntercept = BASE_SUPPLY_INTERCEPT;
+  let shiftedSupplyIntercept = currentSupplyIntercept;
 
-  if (policyType === "ceiling") {
-    legalPrice = Math.min(policyLevel, baseEq.p - 1);
+  const hasCeiling = policyTypes.includes("ceiling");
+  const hasFloor = policyTypes.includes("floor");
+  const hasTax = policyTypes.includes("tax");
+  const hasSubsidy = policyTypes.includes("subsidy");
+
+  if (hasTax) shiftedSupplyIntercept += policyLevel / 5;
+  if (hasSubsidy) shiftedSupplyIntercept -= policyLevel / 5;
+
+  const newEq = solveEquilibrium(currentDemandIntercept, shiftedSupplyIntercept);
+  policyQ = newEq.q;
+  policyPc = newEq.p;
+  policyPp = newEq.p;
+
+  if (hasCeiling) {
+    legalPrice = Math.min(policyLevel, newEq.p);
+    policyQ = supplyQuantity(legalPrice, shiftedSupplyIntercept);
     policyPc = legalPrice;
-    policyPp = legalPrice;
-    policyQ = supplyQuantity(legalPrice, BASE_SUPPLY_INTERCEPT);
-    govValue = 0;
-    policyDwl =
-      0.5 *
-      Math.abs(baseEq.q - policyQ) *
-      Math.abs(demandPrice(policyQ, BASE_DEMAND_INTERCEPT) - supplyPrice(policyQ, BASE_SUPPLY_INTERCEPT));
-  } else if (policyType === "floor") {
-    legalPrice = Math.max(policyLevel, baseEq.p + 1);
+    policyPp = policyPc - (hasTax ? policyLevel / 5 : 0) + (hasSubsidy ? policyLevel / 5 : 0);
+  } else if (hasFloor) {
+    legalPrice = Math.max(policyLevel, newEq.p);
+    policyQ = demandQuantity(legalPrice, currentDemandIntercept);
     policyPc = legalPrice;
-    policyPp = legalPrice;
-    policyQ = demandQuantity(legalPrice, BASE_DEMAND_INTERCEPT);
-    govValue = 0;
-    policyDwl =
-      0.5 *
-      Math.abs(baseEq.q - policyQ) *
-      Math.abs(demandPrice(policyQ, BASE_DEMAND_INTERCEPT) - supplyPrice(policyQ, BASE_SUPPLY_INTERCEPT));
-  } else if (policyType === "tax") {
-    const tax = policyLevel / 5;
-    shiftedSupplyIntercept = BASE_SUPPLY_INTERCEPT + tax;
-    const taxedEq = solveEquilibrium(BASE_DEMAND_INTERCEPT, shiftedSupplyIntercept);
-    policyQ = taxedEq.q;
-    policyPc = taxedEq.p;
-    policyPp = policyPc - tax;
-    govValue = tax * policyQ;
-    policyDwl = 0.5 * tax * (baseEq.q - policyQ);
-  } else if (policyType === "subsidy") {
-    const subsidy = policyLevel / 5;
-    shiftedSupplyIntercept = BASE_SUPPLY_INTERCEPT - subsidy;
-    const subsidizedEq = solveEquilibrium(BASE_DEMAND_INTERCEPT, shiftedSupplyIntercept);
-    policyQ = subsidizedEq.q;
-    policyPc = subsidizedEq.p;
-    policyPp = policyPc + subsidy;
-    govValue = subsidy * policyQ;
-    policyDwl = 0.5 * subsidy * (policyQ - baseEq.q);
+    policyPp = policyPc - (hasTax ? policyLevel / 5 : 0) + (hasSubsidy ? policyLevel / 5 : 0);
+  } else {
+    if (hasTax) policyPp -= policyLevel / 5;
+    if (hasSubsidy) policyPp += policyLevel / 5;
   }
+
+  if (hasTax) govValue += (policyLevel / 5) * policyQ;
+  if (hasSubsidy) govValue -= (policyLevel / 5) * policyQ;
+
+  policyDwl =
+    0.5 *
+    Math.abs(baseEq.q - policyQ) *
+    Math.abs(demandPrice(policyQ, currentDemandIntercept) - supplyPrice(policyQ, currentSupplyIntercept));
 
   const metrics =
     step === "equilibrium" ? (
@@ -329,6 +349,14 @@ export default function SupplyDemandInterventionPage() {
           label="生产者剩余 PS"
           value={round(eqPS, 2).toFixed(2)}
           accentClassName="text-sky-700"
+        />
+        <MetricCard
+          metricKey="eq-total"
+          hoveredMetric={hoveredMetric}
+          setHoveredMetric={setHoveredMetric}
+          label="总剩余 Total"
+          value={round(eqCS + eqPS, 2).toFixed(2)}
+          accentClassName="text-amber-700"
         />
       </>
     ) : step === "adjustment" ? (
@@ -407,16 +435,22 @@ export default function SupplyDemandInterventionPage() {
   const shiftedSupplyLine = buildLinePoints((q) => supplyPrice(q, shiftedSupplyIntercept), xScale, yScale);
 
   const csArea: Point[] = [
-    { x: xScale(0), y: yScale(BASE_DEMAND_INTERCEPT) },
-    { x: xScale(baseEq.q), y: yScale(baseEq.p) },
-    { x: xScale(baseEq.q), y: yScale(baseEq.p) },
-    { x: xScale(0), y: yScale(baseEq.p) },
+    { x: xScale(0), y: yScale(currentDemandIntercept) },
+    { x: xScale(tradeQ), y: yScale(demandPrice(tradeQ, currentDemandIntercept)) },
+    { x: xScale(tradeQ), y: yScale(tradeP) },
+    { x: xScale(0), y: yScale(tradeP) },
   ];
   const psArea: Point[] = [
-    { x: xScale(0), y: yScale(baseEq.p) },
-    { x: xScale(baseEq.q), y: yScale(baseEq.p) },
-    { x: xScale(baseEq.q), y: yScale(0) },
-    { x: xScale(0), y: yScale(0) },
+    { x: xScale(0), y: yScale(tradeP) },
+    { x: xScale(tradeQ), y: yScale(tradeP) },
+    { x: xScale(tradeQ), y: yScale(supplyPrice(tradeQ, currentSupplyIntercept)) },
+    { x: xScale(0), y: yScale(currentSupplyIntercept) },
+  ];
+  const totalArea: Point[] = [
+    { x: xScale(0), y: yScale(currentDemandIntercept) },
+    { x: xScale(tradeQ), y: yScale(demandPrice(tradeQ, currentDemandIntercept)) },
+    { x: xScale(tradeQ), y: yScale(supplyPrice(tradeQ, currentSupplyIntercept)) },
+    { x: xScale(0), y: yScale(currentSupplyIntercept) },
   ];
   const adjTradeArea: Point[] = [
     { x: xScale(0), y: yScale(trialPrice) },
@@ -486,19 +520,65 @@ export default function SupplyDemandInterventionPage() {
       <main className="grid gap-5 xl:grid-cols-[320px_minmax(0,1fr)]">
         <aside className={`${surfaceClass} rounded-[24px] p-6`}>
           {step === "equilibrium" ? (
-            <label className={labelStackClass}>
-              <span className="font-bold">剩余面积展示</span>
-              <select
-                value={surplusView}
-                onChange={(event) => setSurplusView(event.target.value as SurplusView)}
-                className={inputClass}
-              >
-                <option value="none">无</option>
-                <option value="cs">显示消费者剩余 (CS)</option>
-                <option value="ps">显示生产者剩余 (PS)</option>
-                <option value="total">显示总剩余</option>
-              </select>
-            </label>
+            <>
+              <div className={labelStackClass}>
+                <span className="font-bold">剩余面积展示</span>
+                <div className="flex flex-col gap-2">
+                  <label className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={surplusConfig.cs}
+                      onChange={(e) => setSurplusConfig({ ...surplusConfig, cs: e.target.checked })}
+                    />
+                    消费者剩余 (CS)
+                  </label>
+                  <label className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={surplusConfig.ps}
+                      onChange={(e) => setSurplusConfig({ ...surplusConfig, ps: e.target.checked })}
+                    />
+                    生产者剩余 (PS)
+                  </label>
+                  <label className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={surplusConfig.total}
+                      onChange={(e) => setSurplusConfig({ ...surplusConfig, total: e.target.checked })}
+                    />
+                    总剩余 (Total Surplus)
+                  </label>
+                </div>
+              </div>
+
+              <label className={labelStackClass}>
+                <span className="font-bold">交易量 (Trade Quantity)</span>
+                <input
+                  type="range"
+                  min="0"
+                  max={baseEqQ}
+                  step="1"
+                  value={tradeQ}
+                  onChange={(event) => setTradeQ(Number(event.target.value))}
+                  className={rangeClass}
+                />
+                <strong className="text-[var(--accent)]">{tradeQ}</strong>
+              </label>
+
+              <label className={labelStackClass}>
+                <span className="font-bold">交易价格 (Trade Price)</span>
+                <input
+                  type="range"
+                  min="0"
+                  max="100"
+                  step="1"
+                  value={tradeP}
+                  onChange={(event) => setTradeP(Number(event.target.value))}
+                  className={rangeClass}
+                />
+                <strong className="text-[var(--accent)]">{tradeP}</strong>
+              </label>
+            </>
           ) : step === "adjustment" ? (
             <>
               <label className={labelStackClass}>
@@ -515,53 +595,89 @@ export default function SupplyDemandInterventionPage() {
                 <strong className="text-[var(--accent)]">{trialPrice}</strong>
               </label>
 
-              <label className={labelStackClass}>
+              <div className={labelStackClass}>
                 <span className="font-bold">外部冲击模拟</span>
-                <select
-                  value={shockType}
-                  onChange={(event) => setShockType(event.target.value as ShockType)}
-                  className={inputClass}
-                >
-                  <option value="none">无变动</option>
-                  <option value="demand-increase">需求增加</option>
-                  <option value="demand-decrease">需求减少</option>
-                  <option value="supply-increase">供给增加</option>
-                  <option value="supply-decrease">供给减少</option>
-                </select>
-              </label>
+                <div className="flex flex-col gap-2">
+                  {[
+                    { value: "none", label: "无变动" },
+                    { value: "demand-increase", label: "需求增加" },
+                    { value: "demand-decrease", label: "需求减少" },
+                    { value: "supply-increase", label: "供给增加" },
+                    { value: "supply-decrease", label: "供给减少" },
+                  ].map((opt) => (
+                    <label key={opt.value} className="flex items-center gap-2 text-sm cursor-pointer">
+                      <input
+                        type="radio"
+                        name="shockType"
+                        value={opt.value}
+                        checked={shockType === opt.value}
+                        onChange={(e) => setShockType(e.target.value as ShockType)}
+                        className="accent-[var(--accent)]"
+                      />
+                      {opt.label}
+                    </label>
+                  ))}
+                </div>
+              </div>
             </>
           ) : (
             <>
-              <label className={labelStackClass}>
+              <div className={labelStackClass}>
                 <span className="font-bold">政府干预政策</span>
-                <select
-                  value={policyType}
-                  onChange={(event) => setPolicyType(event.target.value as PolicyType)}
-                  className={inputClass}
-                >
-                  <option value="free">自由市场</option>
-                  <option value="ceiling">有效价格上限</option>
-                  <option value="floor">有效价格下限</option>
-                  <option value="tax">单位税</option>
-                  <option value="subsidy">单位补贴</option>
-                </select>
-              </label>
+                <div className="flex flex-col gap-2">
+                  {[
+                    { value: "free", label: "自由市场" },
+                    { value: "ceiling", label: "有效价格上限" },
+                    { value: "floor", label: "有效价格下限" },
+                    { value: "tax", label: "单位税" },
+                    { value: "subsidy", label: "单位补贴" },
+                  ].map((opt) => (
+                    <label key={opt.value} className="flex items-center gap-2 text-sm cursor-pointer">
+                      <input
+                        type="radio"
+                        name="policyType"
+                        value={opt.value}
+                        checked={primaryPolicy === opt.value}
+                        onChange={(e) => {
+                          const val = e.target.value as PolicyType;
+                          setPolicyTypes([val]);
+                          if (val === "free") {
+                            setPolicyLevel(0);
+                          } else if (val === "ceiling") {
+                            setPolicyLevel(50);
+                          } else if (val === "floor") {
+                            setPolicyLevel(50);
+                          }
+                        }}
+                        className="accent-[var(--accent)]"
+                      />
+                      {opt.label}
+                    </label>
+                  ))}
+                </div>
+              </div>
 
               <label className={labelStackClass}>
                 <span className="font-bold">政策干预力度</span>
                 <input
                   type="range"
-                  min={policyType === "ceiling" ? "10" : policyType === "floor" ? "51" : "0"}
-                  max={policyType === "ceiling" ? "49" : policyType === "floor" ? "90" : "100"}
+                  disabled={primaryPolicy === "free"}
+                  min={primaryPolicy === "ceiling" ? "10" : primaryPolicy === "floor" ? "50" : "0"}
+                  max={primaryPolicy === "ceiling" ? "50" : primaryPolicy === "floor" ? "90" : "100"}
                   step="1"
-                  value={policyLevel}
-                  onChange={(event) => setPolicyLevel(Number(event.target.value))}
-                  className={rangeClass}
+                  value={primaryPolicy === "free" ? 0 : (primaryPolicy === "ceiling" ? 60 - policyLevel : policyLevel)}
+                  onChange={(event) => {
+                    const val = Number(event.target.value);
+                    setPolicyLevel(primaryPolicy === "ceiling" ? 60 - val : val);
+                  }}
+                  className={`${rangeClass} ${primaryPolicy === "free" ? "opacity-50 cursor-not-allowed" : ""}`}
                 />
                 <strong className="text-[var(--accent)]">
-                  {policyType === "tax" || policyType === "subsidy"
-                    ? `${round(policyLevel / 5, 1)} / unit`
-                    : policyLevel}
+                  {primaryPolicy === "free"
+                    ? "-"
+                    : (primaryPolicy === "tax" || primaryPolicy === "subsidy"
+                        ? `${round(policyLevel / 5, 1)} / unit`
+                        : `价格 ${policyLevel}`)}
                 </strong>
               </label>
             </>
@@ -572,13 +688,17 @@ export default function SupplyDemandInterventionPage() {
             onClick={() => {
               setHoveredMetric(null);
               if (step === "equilibrium") {
-                setSurplusView(baseline.surplusView);
+                setSurplusConfig({ cs: true, ps: true, total: true });
+                setTradeQ(50);
+                setTradeP(50);
               } else if (step === "adjustment") {
                 setTrialPrice(baseline.trialPrice);
-                setShockType(baseline.shockType);
               } else {
-                setPolicyType(baseline.policyType);
-                setPolicyLevel(baseline.policyLevel);
+                if (primaryPolicy === "ceiling" || primaryPolicy === "floor") {
+                  setPolicyLevel(50);
+                } else {
+                  setPolicyLevel(0);
+                }
               }
             }}
             className={primaryButtonClass}
@@ -610,19 +730,37 @@ export default function SupplyDemandInterventionPage() {
             className={chartSvgClass}
             aria-label="Market equilibrium and government intervention chart"
           >
+            <defs>
+              <pattern id="hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                <line x1="0" y1="0" x2="0" y2="8" stroke="rgba(31,42,55,0.4)" strokeWidth="3" />
+              </pattern>
+            </defs>
             <ChartFrame xMax={AXIS_MAX} yMax={AXIS_MAX} xLabel="数量 (Quantity, Q)" yLabel="价格 (Price, P)" />
 
             {step === "equilibrium" ? (
               <>
-                {(surplusView === "cs" || surplusView === "total") ? (
+                {surplusConfig.total && (
+                  <path d={areaPointsToPath(totalArea)} fill="url(#hatch)" stroke="rgba(31,42,55,0.1)" />
+                )}
+                {surplusConfig.cs && (
                   <path d={areaPointsToPath(csArea)} className={consumerAreaClass} />
-                ) : null}
-                {(surplusView === "ps" || surplusView === "total") ? (
+                )}
+                {surplusConfig.ps && (
                   <path d={areaPointsToPath(psArea)} className={producerAreaClass} />
-                ) : null}
-                <path d={linePointsToPath(baseDemandLine)} className={`${curveClass} ${demandCurveClass}`} />
-                <path d={linePointsToPath(baseSupplyLine)} className={`${curveClass} ${supplyCurveClass}`} />
-                <circle cx={xScale(baseEq.q)} cy={yScale(baseEq.p)} r="7" className={`${markerStrokeClass} ${pointMarkerClass}`} />
+                )}
+
+                <path d={linePointsToPath(activeDemandLine)} className={`${curveClass} ${demandCurveClass}`} />
+                <text x={xScale(95)} y={yScale(demandPrice(95, currentDemandIntercept)) - 10} className={chartLabelClass}>D</text>
+                <path d={linePointsToPath(activeSupplyLine)} className={`${curveClass} ${supplyCurveClass}`} />
+                <text x={xScale(95)} y={yScale(supplyPrice(95, currentSupplyIntercept)) - 10} className={chartLabelClass}>S</text>
+
+                <circle
+                  cx={xScale(baseEq.q)}
+                  cy={yScale(baseEq.p)}
+                  r="7"
+                  className={`${markerStrokeClass} ${pointMarkerClass}`}
+                />
+
                 <line x1={xScale(baseEq.q)} y1={yScale(0)} x2={xScale(baseEq.q)} y2={yScale(baseEq.p)} className={`${gridLineClass} ${dashedClass}`} />
                 <line x1={xScale(0)} y1={yScale(baseEq.p)} x2={xScale(baseEq.q)} y2={yScale(baseEq.p)} className={`${gridLineClass} ${dashedClass}`} />
                 <text x={xScale(baseEq.q) + 8} y={yScale(baseEq.p) - 10} className={chartSmallLabelClass}>
@@ -634,6 +772,27 @@ export default function SupplyDemandInterventionPage() {
                 <text x={xScale(0) - 10} y={yScale(baseEq.p) + 4} textAnchor="end" className={chartSmallLabelClass}>
                   P_e
                 </text>
+
+                {tradeQ < baseEq.q && (
+                  <>
+                    <line x1={xScale(tradeQ)} y1={yScale(0)} x2={xScale(tradeQ)} y2={yScale(tradeP)} className={`${gridLineClass} ${dashedClass} [stroke:var(--accent)]`} />
+                    <text x={xScale(tradeQ)} y={yScale(0) + 40} textAnchor="middle" className={`${chartSmallLabelClass} fill-[var(--accent)]`}>
+                      Q_trade
+                    </text>
+                  </>
+                )}
+
+                {tradeP !== baseEq.p && (
+                  <>
+                    <line x1={xScale(0)} y1={yScale(tradeP)} x2={xScale(tradeQ)} y2={yScale(tradeP)} className={`${gridLineClass} ${dashedClass} [stroke:var(--accent)]`} />
+                    <text x={xScale(0) - 10} y={yScale(tradeP) + 4} textAnchor="end" className={`${chartSmallLabelClass} fill-[var(--accent)]`}>
+                      P_trade
+                    </text>
+                    <text x={xScale(95)} y={yScale(tradeP) - 8} textAnchor="end" className={chartLabelClass}>
+                      {tradeP < baseEq.p ? "Pceilling" : tradeP > baseEq.p ? "Pfloor" : ""}
+                    </text>
+                  </>
+                )}
 
                 {hoveredMetric === "eq-cs" ? (
                   <path
@@ -648,17 +807,28 @@ export default function SupplyDemandInterventionPage() {
                     className="fill-[rgba(93,164,216,0.26)] stroke-[#3c82d6] [stroke-width:2]"
                   />
                 ) : null}
+
+                {hoveredMetric === "eq-total" ? (
+                  <path
+                    d={areaPointsToPath(totalArea)}
+                    className="fill-[rgba(234,187,68,0.26)] stroke-[rgba(234,187,68,0.8)] [stroke-width:2]"
+                  />
+                ) : null}
               </>
             ) : step === "adjustment" ? (
               <>
                 {shockType !== "none" ? (
                   <>
                     <path d={linePointsToPath(baseDemandLine)} className={`${curveClass} ${dashedClass} [stroke:rgba(31,42,55,0.34)]`} />
+                    <text x={xScale(95)} y={yScale(demandPrice(95, BASE_DEMAND_INTERCEPT)) - 10} className={chartLabelClass}>D</text>
                     <path d={linePointsToPath(baseSupplyLine)} className={`${curveClass} ${dashedClass} [stroke:rgba(31,42,55,0.34)]`} />
+                    <text x={xScale(95)} y={yScale(supplyPrice(95, BASE_SUPPLY_INTERCEPT)) - 10} className={chartLabelClass}>S</text>
                   </>
                 ) : null}
                 <path d={linePointsToPath(activeDemandLine)} className={`${curveClass} ${demandCurveClass}`} />
+                <text x={xScale(95)} y={yScale(demandPrice(95, activeDemandIntercept)) - 10} className={chartLabelClass}>D</text>
                 <path d={linePointsToPath(activeSupplyLine)} className={`${curveClass} ${supplyCurveClass}`} />
+                <text x={xScale(95)} y={yScale(supplyPrice(95, activeSupplyIntercept)) - 10} className={chartLabelClass}>S</text>
                 <circle cx={xScale(activeEq.q)} cy={yScale(activeEq.p)} r="7" className={`${markerStrokeClass} ${pointMarkerClass}`} />
                 <text x={xScale(activeEq.q) + 8} y={yScale(activeEq.p) - 10} className={chartSmallLabelClass}>
                   {shockType === "none" ? "E" : "E1"}
@@ -675,6 +845,9 @@ export default function SupplyDemandInterventionPage() {
                 <line x1={xScale(0)} y1={yScale(trialPrice)} x2={xScale(AXIS_MAX)} y2={yScale(trialPrice)} className="[stroke:var(--accent)] [stroke-width:3]" />
                 <text x={xScale(0) - 10} y={yScale(trialPrice) + 4} textAnchor="end" className={chartSmallLabelClass}>
                   P1
+                </text>
+                <text x={xScale(95)} y={yScale(trialPrice) - 8} textAnchor="end" className={chartLabelClass}>
+                  {trialPrice < activeEq.p ? "Pceilling" : trialPrice > activeEq.p ? "Pfloor" : ""}
                 </text>
                 <line x1={xScale(qd)} y1={yScale(0)} x2={xScale(qd)} y2={yScale(trialPrice)} className={`${gridLineClass} ${dashedClass}`} />
                 <line x1={xScale(qs)} y1={yScale(0)} x2={xScale(qs)} y2={yScale(trialPrice)} className={`${gridLineClass} ${dashedClass}`} />
@@ -715,27 +888,60 @@ export default function SupplyDemandInterventionPage() {
             ) : (
               <>
                 <path d={linePointsToPath(baseDemandLine)} className={`${curveClass} ${demandCurveClass}`} />
+                <text x={xScale(95)} y={yScale(demandPrice(95, currentDemandIntercept)) - 10} className={chartLabelClass}>D</text>
                 <path
-                  d={linePointsToPath(policyType === "tax" || policyType === "subsidy" ? shiftedSupplyLine : baseSupplyLine)}
-                  className={`${curveClass} ${policyType === "tax" || policyType === "subsidy" ? accentCurveClass : supplyCurveClass} ${policyType === "tax" || policyType === "subsidy" ? dashedClass : ""}`}
+                  d={linePointsToPath(hasTax || hasSubsidy ? shiftedSupplyLine : activeSupplyLine)}
+                  className={`${curveClass} ${
+                    hasTax || hasSubsidy ? accentCurveClass : supplyCurveClass
+                  } ${hasTax || hasSubsidy ? dashedClass : ""}`}
                 />
-                {policyType === "tax" || policyType === "subsidy" ? (
-                  <path d={linePointsToPath(baseSupplyLine)} className={`${curveClass} ${dashedClass} [stroke:rgba(31,42,55,0.34)]`} />
+                {hasTax && (
+                  <text x={xScale(95)} y={yScale(supplyPrice(95, shiftedSupplyIntercept)) - 10} className={chartLabelClass}>Stax</text>
+                )}
+                {hasSubsidy && (
+                  <text x={xScale(95)} y={yScale(supplyPrice(95, shiftedSupplyIntercept)) - 10} className={chartLabelClass}>Ssubsidy</text>
+                )}
+                {!(hasTax || hasSubsidy) && (
+                  <text x={xScale(95)} y={yScale(supplyPrice(95, activeSupplyIntercept)) - 10} className={chartLabelClass}>S</text>
+                )}
+                {hasTax || hasSubsidy ? (
+                  <>
+                    <path
+                      d={linePointsToPath(activeSupplyLine)}
+                      className={`${curveClass} ${dashedClass} [stroke:rgba(31,42,55,0.34)]`}
+                    />
+                    <text x={xScale(95)} y={yScale(supplyPrice(95, activeSupplyIntercept)) - 10} className={chartLabelClass}>S</text>
+                  </>
                 ) : null}
                 <circle cx={xScale(baseEq.q)} cy={yScale(baseEq.p)} r="6" className={`${markerStrokeClass} fill-[rgba(31,42,55,0.72)]`} />
                 <text x={xScale(baseEq.q) + 8} y={yScale(baseEq.p) + 16} className={chartSmallLabelClass}>
                   E
                 </text>
 
-                {policyType === "ceiling" || policyType === "floor" ? (
+                {hasCeiling || hasFloor ? (
                   <>
-                    <line x1={xScale(0)} y1={yScale(legalPrice)} x2={xScale(AXIS_MAX)} y2={yScale(legalPrice)} className="[stroke:var(--accent)] [stroke-width:3]" />
-                    <line x1={xScale(policyQ)} y1={yScale(0)} x2={xScale(policyQ)} y2={yScale(legalPrice)} className="[stroke:var(--accent)] [stroke-width:4] [stroke-dasharray:8_6]" />
+                    <line
+                      x1={xScale(0)}
+                      y1={yScale(legalPrice)}
+                      x2={xScale(AXIS_MAX)}
+                      y2={yScale(legalPrice)}
+                      className="[stroke:var(--accent)] [stroke-width:3]"
+                    />
+                    <text x={xScale(95)} y={yScale(legalPrice) - 8} textAnchor="end" className={chartLabelClass}>
+                      {hasCeiling ? "Pceilling" : "Pfloor"}
+                    </text>
+                    <line
+                      x1={xScale(policyQ)}
+                      y1={yScale(0)}
+                      x2={xScale(policyQ)}
+                      y2={yScale(legalPrice)}
+                      className="[stroke:var(--accent)] [stroke-width:4] [stroke-dasharray:8_6]"
+                    />
                     <text x={xScale(policyQ)} y={yScale(0) + 22} textAnchor="middle" className={chartSmallLabelClass}>
                       Q_actual
                     </text>
                   </>
-                ) : policyType === "tax" || policyType === "subsidy" ? (
+                ) : hasTax || hasSubsidy ? (
                   <>
                     <line x1={xScale(policyQ)} y1={yScale(0)} x2={xScale(policyQ)} y2={yScale(policyPc)} className="[stroke:var(--accent)] [stroke-width:4] [stroke-dasharray:8_6]" />
                     <text x={xScale(policyQ)} y={yScale(0) + 22} textAnchor="middle" className={chartSmallLabelClass}>
@@ -766,15 +972,29 @@ export default function SupplyDemandInterventionPage() {
                 {policyDwl > 0 ? (
                   <path
                     d={areaPointsToPath(
-                      policyType === "subsidy"
+                      hasSubsidy
                         ? [
-                            { x: xScale(baseEq.q), y: yScale(demandPrice(baseEq.q, BASE_DEMAND_INTERCEPT)) },
-                            { x: xScale(policyQ), y: yScale(demandPrice(policyQ, BASE_DEMAND_INTERCEPT)) },
+                            {
+                              x: xScale(baseEq.q),
+                              y: yScale(demandPrice(baseEq.q, currentDemandIntercept)),
+                            },
+                            {
+                              x: xScale(policyQ),
+                              y: yScale(demandPrice(policyQ, currentDemandIntercept)),
+                            },
                             { x: xScale(policyQ), y: yScale(policyPp) },
                           ]
                         : [
-                            { x: xScale(policyQ), y: yScale(demandPrice(policyQ, BASE_DEMAND_INTERCEPT)) },
-                            { x: xScale(policyQ), y: yScale(policyType === "tax" ? policyPp : supplyPrice(policyQ, BASE_SUPPLY_INTERCEPT)) },
+                            {
+                              x: xScale(policyQ),
+                              y: yScale(demandPrice(policyQ, currentDemandIntercept)),
+                            },
+                            {
+                              x: xScale(policyQ),
+                              y: yScale(
+                                hasTax ? policyPp : supplyPrice(policyQ, currentSupplyIntercept),
+                              ),
+                            },
                             { x: xScale(baseEq.q), y: yScale(baseEq.p) },
                           ],
                     )}

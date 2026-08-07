@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, useRef, type PointerEvent, type ReactNode } from "react";
 
 import { ChartFrame } from "../../components/chart-frame";
 import {
@@ -30,15 +30,15 @@ import {
   supplyCurveClass,
   demandCurveClass,
 } from "../../components/ui-classes";
+import { ButtonGroup } from "../../components/button-group";
 
-type LessonStep = "demand" | "supply" | "shifts";
+type LessonStep = "movement" | "combined";
 type ShiftMarket = "demand" | "supply";
-type DemandDeterminant = "income" | "substitutes";
+type DemandDeterminant = "normal-good" | "inferior-good" | "substitute" | "complement";
 type SupplyDeterminant = "input-cost" | "technology";
 type MetricKey =
   | "demand-price"
   | "demand-quantity"
-  | "supply-price"
   | "supply-quantity"
   | "shift-q1"
   | "shift-q2"
@@ -52,34 +52,25 @@ const lessonSteps: Array<{
   description: string;
 }> = [
   {
-    id: "demand",
-    title: "步骤一：认识需求法则",
-    summary: "观察价格变化如何让消费者沿着需求曲线移动。",
-    description:
-      "需求法则指出，在其他条件不变时，价格与需求量呈反向关系。价格越低，消费者愿意购买的数量越多，因此需求曲线向下倾斜。",
+    id: "movement",
+    title: "步骤一：需求量与供给量的变动",
+    summary: "滑动价格观察需求量和供给量的变化。",
+    description: "在这个步骤中，你可以通过滑动价格滑块来观察需求量（Qd）和供给量（Qs）如何随价格变化而沿着曲线移动。",
   },
   {
-    id: "supply",
-    title: "步骤二：认识供给法则",
-    summary: "观察价格变化如何让生产者沿着供给曲线移动。",
+    id: "combined",
+    title: "步骤二：需求与供给的综合变动",
+    summary: "同时观察价格变动带来的点移动，以及决定因素带来的线平移。",
     description:
-      "供给法则指出，在其他条件不变时，价格与供给量呈正向关系。价格越高，生产者越愿意提供更多数量，因此供给曲线向上倾斜。",
-  },
-  {
-    id: "shifts",
-    title: "步骤三：点的滑动与线的平移",
-    summary: "区分自身价格变动带来的沿线移动，和决定因素变化带来的整线平移。",
-    description:
-      "商品自身价格变化只会让点沿着既有曲线滑动。收入、替代品价格、投入成本、技术水平这类非价格决定因素改变时，在同一价格下的数量已经变化，因此整条曲线必须平移。",
+      "需求曲线和供给曲线分别受不同因素影响。现在你可以同时调整价格和非价格决定因素。滑动价格观察‘沿线移动’（需求量/供给量变动），调整因素观察‘整线平移’（需求/供给变动）。",
   },
 ];
 
 const baseline = {
-  step: "demand" as LessonStep,
-  demandPrice: 50,
-  supplyPrice: 50,
+  step: "movement" as LessonStep,
+  price: 50,
   shiftMarket: "demand" as ShiftMarket,
-  demandDeterminant: "income" as DemandDeterminant,
+  demandDeterminant: "normal-good" as DemandDeterminant,
   supplyDeterminant: "input-cost" as SupplyDeterminant,
   shiftStrength: 50,
 };
@@ -92,20 +83,30 @@ function demandQuantity(price: number, shift = 0): number {
 }
 
 function supplyQuantity(price: number, shift = 0): number {
-  return price - shift;
+  return price + shift;
+}
+
+function clampAxis(value: number): number {
+  return Math.max(0, Math.min(AXIS_MAX, value));
 }
 
 function demandPoints(shift = 0): Point[] {
+  const minPrice = Math.max(0, shift);
+  const maxPrice = Math.min(AXIS_MAX, AXIS_MAX + shift);
+
   return [
-    { x: 0, y: 100 + shift },
-    { x: 100 + shift, y: 0 },
+    { x: demandQuantity(minPrice, shift), y: minPrice },
+    { x: demandQuantity(maxPrice, shift), y: maxPrice },
   ];
 }
 
 function supplyPoints(shift = 0): Point[] {
+  const minPrice = Math.max(0, -shift);
+  const maxPrice = Math.min(AXIS_MAX, AXIS_MAX - shift);
+
   return [
-    { x: Math.max(0, shift), y: 0 },
-    { x: Math.min(100, 100 + shift), y: 100 },
+    { x: supplyQuantity(minPrice, shift), y: minPrice },
+    { x: supplyQuantity(maxPrice, shift), y: maxPrice },
   ];
 }
 
@@ -162,8 +163,7 @@ function MetricCard({
 
 export default function DemandSupplyPage() {
   const [step, setStep] = useState<LessonStep>(baseline.step);
-  const [demandPriceValue, setDemandPriceValue] = useState<number>(baseline.demandPrice);
-  const [supplyPriceValue, setSupplyPriceValue] = useState<number>(baseline.supplyPrice);
+  const [priceValue, setPriceValue] = useState<number>(baseline.price);
   const [shiftMarket, setShiftMarket] = useState<ShiftMarket>(baseline.shiftMarket);
   const [demandDeterminant, setDemandDeterminant] = useState<DemandDeterminant>(
     baseline.demandDeterminant,
@@ -172,19 +172,57 @@ export default function DemandSupplyPage() {
     baseline.supplyDeterminant,
   );
   const [shiftStrength, setShiftStrength] = useState<number>(baseline.shiftStrength);
+  const [showCurves, setShowCurves] = useState<string[]>(["demand", "supply"]);
   const [hoveredMetric, setHoveredMetric] = useState<MetricKey | null>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const [isDragging, setIsDragging] = useState(false);
 
-  const activeStep = lessonSteps.find((item) => item.id === step) ?? lessonSteps[0];
+  const applyPointerPosition = (e: PointerEvent) => {
+    if (!svgRef.current) return;
+
+    const svg = svgRef.current;
+    const pt = svg.createSVGPoint();
+    pt.x = e.clientX;
+    pt.y = e.clientY;
+    const CTM = svg.getScreenCTM();
+    if (!CTM) return;
+    const loc = pt.matrixTransform(CTM.inverse());
+
+    const availableWidth = CHART.width - CHART.margin.left - CHART.margin.right;
+    const availableHeight = CHART.height - CHART.margin.top - CHART.margin.bottom;
+
+    const xValue = clampAxis(((loc.x - CHART.margin.left) / availableWidth) * AXIS_MAX);
+    const yValue = clampAxis(
+      ((CHART.height - CHART.margin.bottom - loc.y) / availableHeight) * AXIS_MAX,
+    );
+
+    setPriceValue(Math.max(10, Math.min(90, Math.round(yValue))));
+  };
+
+  const handlePointerDown = (e: PointerEvent) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    applyPointerPosition(e);
+    setIsDragging(true);
+  };
+
+  const handlePointerUp = () => {
+    setIsDragging(false);
+  };
+
+  const handlePointerMove = (e: PointerEvent) => {
+    if (!isDragging) return;
+    applyPointerPosition(e);
+  };
+
+  const activeStep = lessonSteps.find((s) => s.id === step) || lessonSteps[0];
   const { xScale, yScale } = getChartScales({ xMax: AXIS_MAX, yMax: AXIS_MAX });
 
-  const currentDemandQ = demandQuantity(demandPriceValue);
-  const currentSupplyQ = supplyQuantity(supplyPriceValue);
-
   const shiftDelta = useMemo(() => {
+    if (step === "movement") return 0;
     const normalized = (shiftStrength - 50) / 50;
     if (shiftMarket === "demand") {
-      if (demandDeterminant === "income") {
-        return normalized * 24;
+      if (demandDeterminant === "inferior-good" || demandDeterminant === "complement") {
+        return -normalized * 24;
       }
       return normalized * 24;
     }
@@ -195,14 +233,17 @@ export default function DemandSupplyPage() {
     return normalized * 24;
   }, [shiftStrength, shiftMarket, demandDeterminant, supplyDeterminant]);
 
+  const currentDemandQ = demandQuantity(priceValue, shiftMarket === "demand" ? shiftDelta : 0);
+  const currentSupplyQ = supplyQuantity(priceValue, shiftMarket === "supply" ? shiftDelta : 0);
+
   const baseQ =
     shiftMarket === "demand"
-      ? demandQuantity(FIXED_SHIFT_PRICE)
-      : supplyQuantity(FIXED_SHIFT_PRICE);
+      ? demandQuantity(priceValue)
+      : supplyQuantity(priceValue);
   const shiftedQ =
     shiftMarket === "demand"
-      ? demandQuantity(FIXED_SHIFT_PRICE, shiftDelta)
-      : supplyQuantity(FIXED_SHIFT_PRICE, shiftDelta);
+      ? demandQuantity(priceValue, shiftDelta)
+      : supplyQuantity(priceValue, shiftDelta);
   const deltaQ = shiftedQ - baseQ;
   const shiftDirection = deltaQ > 0 ? "increase" : deltaQ < 0 ? "decrease" : "none";
   const conclusion =
@@ -218,32 +259,34 @@ export default function DemandSupplyPage() {
           ? "供给减少 Decrease in Supply"
           : "供给不变 No Change in Supply";
 
-  const banner =
-    step === "demand"
-      ? "Change in Quantity Demanded! (沿着曲线滑动)"
-      : step === "supply"
-        ? "Change in Quantity Supplied! (沿着曲线滑动)"
-        : conclusion;
+  const banner = conclusion;
 
   const bannerKind =
-    step === "shifts"
-      ? shiftDirection === "none"
-        ? "neutral"
-        : shiftDirection === "increase"
-          ? "good"
-          : "warn"
-      : "neutral";
+    shiftDirection === "none"
+      ? "neutral"
+      : shiftDirection === "increase"
+        ? "good"
+        : "warn";
 
-  const metrics =
-    step === "demand" ? (
-      <>
-        <MetricCard
-          metricKey="demand-price"
-          hoveredMetric={hoveredMetric}
-          setHoveredMetric={setHoveredMetric}
-          label="当前价格 P"
-          value={round(demandPriceValue, 1).toFixed(1)}
-        />
+  const maxX = useMemo(() => {
+    const dVisible = step !== "movement" || showCurves.includes("demand");
+    const sVisible = step !== "movement" || showCurves.includes("supply");
+    if (dVisible && sVisible) return Math.max(currentDemandQ, currentSupplyQ);
+    if (dVisible) return currentDemandQ;
+    if (sVisible) return currentSupplyQ;
+    return 0;
+  }, [step, showCurves, currentDemandQ, currentSupplyQ]);
+
+  const metrics = (
+    <>
+      <MetricCard
+        metricKey="demand-price"
+        hoveredMetric={hoveredMetric}
+        setHoveredMetric={setHoveredMetric}
+        label="当前价格 P"
+        value={round(priceValue, 1).toFixed(1)}
+      />
+      {(step !== "movement" || showCurves.includes("demand")) && (
         <MetricCard
           metricKey="demand-quantity"
           hoveredMetric={hoveredMetric}
@@ -251,16 +294,8 @@ export default function DemandSupplyPage() {
           label="需求量 Qd"
           value={round(currentDemandQ, 1).toFixed(1)}
         />
-      </>
-    ) : step === "supply" ? (
-      <>
-        <MetricCard
-          metricKey="supply-price"
-          hoveredMetric={hoveredMetric}
-          setHoveredMetric={setHoveredMetric}
-          label="当前价格 P"
-          value={round(supplyPriceValue, 1).toFixed(1)}
-        />
+      )}
+      {(step !== "movement" || showCurves.includes("supply")) && (
         <MetricCard
           metricKey="supply-quantity"
           hoveredMetric={hoveredMetric}
@@ -268,46 +303,9 @@ export default function DemandSupplyPage() {
           label="供给量 Qs"
           value={round(currentSupplyQ, 1).toFixed(1)}
         />
-      </>
-    ) : (
-      <>
-        <MetricCard
-          metricKey="shift-q1"
-          hoveredMetric={hoveredMetric}
-          setHoveredMetric={setHoveredMetric}
-          label="基准数量 Q1"
-          value={round(baseQ, 1).toFixed(1)}
-        />
-        <MetricCard
-          metricKey="shift-q2"
-          hoveredMetric={hoveredMetric}
-          setHoveredMetric={setHoveredMetric}
-          label="新数量 Q2"
-          value={round(shiftedQ, 1).toFixed(1)}
-        />
-        <MetricCard
-          metricKey="shift-delta"
-          hoveredMetric={hoveredMetric}
-          setHoveredMetric={setHoveredMetric}
-          label="变动量 ΔQ"
-          value={`${deltaQ >= 0 ? "+" : ""}${round(deltaQ, 1).toFixed(1)}`}
-          accentClassName={
-            deltaQ > 0 ? "text-emerald-700" : deltaQ < 0 ? "text-rose-700" : ""
-          }
-        />
-        <MetricCard
-          metricKey="shift-conclusion"
-          hoveredMetric={hoveredMetric}
-          setHoveredMetric={setHoveredMetric}
-          label="结论提示"
-          value={conclusion}
-        >
-          <div className="mt-2">
-            {statusPill(bannerKind, shiftDirection === "none" ? "没有平移" : "整条曲线平移")}
-          </div>
-        </MetricCard>
-      </>
-    );
+      )}
+    </>
+  );
 
   return (
     <div className="mx-auto w-[min(1240px,calc(100vw-20px))] px-0 py-3 sm:w-[min(1240px,calc(100vw-32px))] sm:py-6">
@@ -334,7 +332,7 @@ export default function DemandSupplyPage() {
       </header>
 
       <section className={`${surfaceClass} mb-5 rounded-[24px] px-5 py-5 sm:px-6`}>
-        <div className="grid gap-3 lg:grid-cols-3">
+        <div className="grid gap-3 lg:grid-cols-2">
           {lessonSteps.map((item) => {
             const active = step === item.id;
             return (
@@ -342,8 +340,10 @@ export default function DemandSupplyPage() {
                 key={item.id}
                 type="button"
                 onClick={() => {
-                  setHoveredMetric(null);
                   setStep(item.id);
+                  if (item.id === "movement") {
+                    setShowCurves(["demand", "supply"]);
+                  }
                 }}
                 className={`rounded-[22px] border px-4 py-4 text-left transition ${
                   active
@@ -358,402 +358,316 @@ export default function DemandSupplyPage() {
           })}
         </div>
 
-        <div className="mt-4 flex flex-col gap-3">
-          <p className="text-base leading-7 text-[var(--muted)]">{activeStep.description}</p>
-          <div>{statusPill(bannerKind, banner)}</div>
-        </div>
+        <p className="mt-4 text-base leading-7 text-[var(--muted)]">{activeStep.description}</p>
+        {step === "combined" && <div className="mt-3">{statusPill(bannerKind, banner)}</div>}
       </section>
 
       <main className="grid gap-5 xl:grid-cols-[320px_minmax(0,1fr)]">
         <aside className={`${surfaceClass} rounded-[24px] p-6`}>
-          {step === "demand" ? (
-            <label className={labelStackClass}>
-              <span className="font-bold">商品价格 Price</span>
-              <input
-                type="range"
-                min="10"
-                max="90"
-                step="1"
-                value={demandPriceValue}
-                onChange={(event) => setDemandPriceValue(Number(event.target.value))}
-                className={rangeClass}
+          {step === "movement" && (
+            <div className={labelStackClass}>
+              <span className="font-bold">显示曲线</span>
+              <ButtonGroup<string, true>
+                multiple
+                value={showCurves}
+                onChange={(next) => setShowCurves(next)}
+                options={[
+                  { value: "demand", label: "显示需求曲线" },
+                  { value: "supply", label: "显示供给曲线" },
+                ]}
               />
-              <strong className="text-[var(--accent)]">{demandPriceValue}</strong>
-              <p className="m-0 text-sm leading-6 text-[var(--muted)]">
-                拖动自身价格时，点 A 只能沿着同一条需求曲线滑动。价格下降，对应的需求量会上升。
-              </p>
-            </label>
-          ) : step === "supply" ? (
-            <label className={labelStackClass}>
-              <span className="font-bold">商品价格 Price</span>
-              <input
-                type="range"
-                min="10"
-                max="90"
-                step="1"
-                value={supplyPriceValue}
-                onChange={(event) => setSupplyPriceValue(Number(event.target.value))}
-                className={rangeClass}
-              />
-              <strong className="text-[var(--accent)]">{supplyPriceValue}</strong>
-              <p className="m-0 text-sm leading-6 text-[var(--muted)]">
-                拖动自身价格时，点 B 沿着供给曲线上下移动。价格升高，对应的供给量会增加。
-              </p>
-            </label>
-          ) : (
-            <>
-              <label className={labelStackClass}>
-                <span className="font-bold">目标市场与曲线</span>
-                <select
-                  value={shiftMarket}
-                  onChange={(event) => setShiftMarket(event.target.value as ShiftMarket)}
-                  className={inputClass}
-                >
-                  <option value="demand">需求市场</option>
-                  <option value="supply">供给市场</option>
-                </select>
-              </label>
-
-              <label className={labelStackClass}>
-                <span className="font-bold">外部决定因素</span>
-                <select
-                  value={shiftMarket === "demand" ? demandDeterminant : supplyDeterminant}
-                  onChange={(event) => {
-                    if (shiftMarket === "demand") {
-                      setDemandDeterminant(event.target.value as DemandDeterminant);
-                    } else {
-                      setSupplyDeterminant(event.target.value as SupplyDeterminant);
-                    }
-                  }}
-                  className={inputClass}
-                >
-                  {shiftMarket === "demand" ? (
-                    <>
-                      <option value="income">消费者收入（Normal Good）</option>
-                      <option value="substitutes">替代品价格</option>
-                    </>
-                  ) : (
-                    <>
-                      <option value="input-cost">投入成本</option>
-                      <option value="technology">生产技术</option>
-                    </>
-                  )}
-                </select>
-              </label>
-
-              <label className={labelStackClass}>
-                <span className="font-bold">因素变化幅度</span>
-                <input
-                  type="range"
-                  min="0"
-                  max="100"
-                  step="1"
-                  value={shiftStrength}
-                  onChange={(event) => setShiftStrength(Number(event.target.value))}
-                  className={rangeClass}
-                />
-                <strong className="text-[var(--accent)]">{shiftStrength}</strong>
-                <p className="m-0 text-sm leading-6 text-[var(--muted)]">
-                  这一步会锁定价格线 `P₁`，只让曲线自己左右平移。你看到的是在同一价格下数量变化了多少。
-                </p>
-              </label>
-            </>
+            </div>
           )}
+          <label className={labelStackClass}>
+            <span className="font-bold">商品价格 Price</span>
+            <input
+              type="range"
+              min="10"
+              max="90"
+              step="1"
+              value={priceValue}
+              onChange={(event) => setPriceValue(Number(event.target.value))}
+              className={rangeClass}
+            />
+              <strong className="text-[var(--accent)]">{priceValue}</strong>
+              <p className="m-0 text-sm leading-6 text-[var(--muted)]">
+                拖动价格滑块时，需求量和供给量会分别沿着各自的曲线移动。
+              </p>
+            </label>
 
-          <button
-            type="button"
+            {step === "combined" && (
+              <>
+                <label className={labelStackClass}>
+                  <span className="font-bold">目标曲线</span>
+                  <ButtonGroup<ShiftMarket>
+                    value={shiftMarket}
+                    onChange={(next) => {
+                      const market = next as ShiftMarket;
+                      setShiftMarket(market);
+                      if (market === "demand") {
+                        setDemandDeterminant("normal-good");
+                      } else {
+                        setSupplyDeterminant("input-cost");
+                      }
+                    }}
+                    options={[
+                      { value: "demand", label: "需求曲线" },
+                      { value: "supply", label: "供给曲线" },
+                    ]}
+                  />
+                </label>
+
+                <label className={labelStackClass}>
+                  <span className="font-bold">外部决定因素</span>
+                  <ButtonGroup<DemandDeterminant | SupplyDeterminant>
+                    value={shiftMarket === "demand" ? demandDeterminant : supplyDeterminant}
+                    onChange={(next) => {
+                      if (shiftMarket === "demand") {
+                        setDemandDeterminant(next as DemandDeterminant);
+                      } else {
+                        setSupplyDeterminant(next as SupplyDeterminant);
+                      }
+                    }}
+                    options={[
+                      { value: "normal-good", label: "收入 (正常品)", disabled: shiftMarket !== "demand" },
+                      {
+                        value: "inferior-good",
+                        label: "收入 (劣等品)",
+                        disabled: shiftMarket !== "demand",
+                      },
+                      {
+                        value: "substitute",
+                        label: "相关价格 (替代品)",
+                        disabled: shiftMarket !== "demand",
+                      },
+                      {
+                        value: "complement",
+                        label: "相关价格 (互补品)",
+                        disabled: shiftMarket !== "demand",
+                      },
+                      { value: "input-cost", label: "投入成本", disabled: shiftMarket !== "supply" },
+                      { value: "technology", label: "生产技术", disabled: shiftMarket !== "supply" },
+                    ]}
+                  />
+                </label>
+
+                <label className={labelStackClass}>
+                  <span className="font-bold">因素变化幅度</span>
+                  <input
+                    type="range"
+                    min="0"
+                    max="100"
+                    step="1"
+                    value={shiftStrength}
+                    onChange={(event) => setShiftStrength(Number(event.target.value))}
+                    className={rangeClass}
+                  />
+                  <strong className="text-[var(--accent)]">{shiftStrength}</strong>
+                  <p className="m-0 text-sm leading-6 text-[var(--muted)]">
+                    调整非价格决定因素，观察整条曲线如何平移。
+                  </p>
+                </label>
+              </>
+            )}
+
+            <button
+              type="button"
             onClick={() => {
               setHoveredMetric(null);
-              if (step === "demand") {
-                setDemandPriceValue(baseline.demandPrice);
-              } else if (step === "supply") {
-                setSupplyPriceValue(baseline.supplyPrice);
-              } else {
-                setShiftMarket(baseline.shiftMarket);
-                setDemandDeterminant(baseline.demandDeterminant);
-                setSupplyDeterminant(baseline.supplyDeterminant);
-                setShiftStrength(baseline.shiftStrength);
-              }
+              setStep(baseline.step);
+              setShiftStrength(baseline.shiftStrength);
+              setPriceValue(baseline.price);
+              setShowCurves(["demand", "supply"]);
             }}
-            className={primaryButtonClass}
-          >
-            重置
-          </button>
-        </aside>
+              className={primaryButtonClass}
+            >
+              重置
+            </button>
+          </aside>
 
-        <section className={`${surfaceClass} min-w-0 rounded-[24px] p-4 sm:p-5`}>
-          <div className="mb-4">
-            <h2 className="text-2xl [font-family:'Iowan_Old_Style','Palatino_Linotype','Book_Antiqua',Georgia,serif]">
-              {step === "demand"
-                ? "需求曲线与反向关系"
-                : step === "supply"
-                  ? "供给曲线与正向关系"
-                  : "需求与供给的曲线平移 (Shifts)"}
-            </h2>
-            <p className="mt-2 text-sm leading-6 text-[var(--muted)]">
-              {step === "demand"
-                ? "拖动价格滑块，观察需求量如何沿着需求曲线变化。"
-                : step === "supply"
-                  ? "拖动价格滑块，观察供给量如何沿着供给曲线变化。"
-                  : "调整非价格决定因素，观察整条曲线如何在固定价格下平行位移。"}
-            </p>
-          </div>
+          <section className={`${surfaceClass} min-w-0 rounded-[24px] p-4 sm:p-5`}>
+            <div className="mb-4">
+              <h2 className="text-2xl [font-family:'Iowan_Old_Style','Palatino_Linotype','Book_Antiqua',Georgia,serif]">
+                {activeStep.title}
+              </h2>
+              <p className="mt-2 text-sm leading-6 text-[var(--muted)]">
+                {activeStep.summary}
+              </p>
+            </div>
 
           <svg
+            ref={svgRef}
             viewBox={`0 0 ${CHART.width} ${CHART.height}`}
-            className={chartSvgClass}
+            className={`${chartSvgClass} touch-none`}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
             aria-label="Demand and supply chart"
           >
             <ChartFrame
               xMax={AXIS_MAX}
               yMax={AXIS_MAX}
-              xLabel={
-                step === "demand"
-                  ? "需求量 (Quantity Demanded, Qd)"
-                  : step === "supply"
-                    ? "供给量 (Quantity Supplied, Qs)"
-                    : "数量 (Quantity, Q)"
-              }
+              xLabel="数量 (Quantity, Q)"
               yLabel="价格 (Price, P)"
             />
 
-            {step === "demand" ? (
+            {/* Demand Curve(s) */}
+            {(step !== "movement" || showCurves.includes("demand")) && (
               <>
                 <path
                   d={linePointsToPath(
                     demandPoints().map((point) => ({ x: xScale(point.x), y: yScale(point.y) })),
                   )}
-                  className={`${curveClass} ${demandCurveClass}`}
+                  className={`${curveClass} ${demandCurveClass} ${shiftMarket === "demand" && shiftDelta !== 0 ? dashedClass + " opacity-50" : ""}`}
                 />
-                <circle
-                  cx={xScale(currentDemandQ)}
-                  cy={yScale(demandPriceValue)}
-                  r="8"
-                  className={`${markerStrokeClass} ${pointMarkerClass}`}
-                />
-                <text x={xScale(currentDemandQ) + 8} y={yScale(demandPriceValue) - 10} className={chartSmallLabelClass}>
-                  A
-                </text>
-                <line
-                  x1={xScale(currentDemandQ)}
-                  y1={yScale(0)}
-                  x2={xScale(currentDemandQ)}
-                  y2={yScale(demandPriceValue)}
-                  className={`${gridLineClass} ${dashedClass}`}
-                />
-                <line
-                  x1={xScale(0)}
-                  y1={yScale(demandPriceValue)}
-                  x2={xScale(currentDemandQ)}
-                  y2={yScale(demandPriceValue)}
-                  className={`${gridLineClass} ${dashedClass}`}
-                />
-                <text x={xScale(58)} y={yScale(45)} className={chartLabelClass}>
-                  Demand
-                </text>
-
-                {hoveredMetric === "demand-price" ? (
-                  <line
-                    x1={xScale(0)}
-                    y1={yScale(demandPriceValue)}
-                    x2={xScale(currentDemandQ)}
-                    y2={yScale(demandPriceValue)}
-                    className="[stroke:var(--accent)] [stroke-width:5] [stroke-dasharray:8_6]"
+                {shiftMarket === "demand" && shiftDelta !== 0 && (
+                  <path
+                    d={linePointsToPath(
+                      demandPoints(shiftDelta).map((point) => ({ x: xScale(point.x), y: yScale(point.y) })),
+                    )}
+                    className={`${curveClass} ${demandCurveClass} ${accentCurveClass}`}
                   />
-                ) : null}
-
-                {hoveredMetric === "demand-quantity" ? (
-                  <line
-                    x1={xScale(currentDemandQ)}
-                    y1={yScale(0)}
-                    x2={xScale(currentDemandQ)}
-                    y2={yScale(demandPriceValue)}
-                    className="[stroke:var(--accent)] [stroke-width:5] [stroke-dasharray:8_6]"
-                  />
-                ) : null}
+                )}
               </>
-            ) : step === "supply" ? (
+            )}
+
+            {/* Supply Curve(s) */}
+            {(step !== "movement" || showCurves.includes("supply")) && (
               <>
                 <path
                   d={linePointsToPath(
                     supplyPoints().map((point) => ({ x: xScale(point.x), y: yScale(point.y) })),
                   )}
-                  className={`${curveClass} ${supplyCurveClass}`}
+                  className={`${curveClass} ${supplyCurveClass} ${shiftMarket === "supply" && shiftDelta !== 0 ? dashedClass + " opacity-50" : ""}`}
                 />
-                <circle
-                  cx={xScale(currentSupplyQ)}
-                  cy={yScale(supplyPriceValue)}
-                  r="8"
-                  className={`${markerStrokeClass} ${pointMarkerClass}`}
-                />
-                <text x={xScale(currentSupplyQ) + 8} y={yScale(supplyPriceValue) - 10} className={chartSmallLabelClass}>
-                  B
-                </text>
-                <line
-                  x1={xScale(currentSupplyQ)}
-                  y1={yScale(0)}
-                  x2={xScale(currentSupplyQ)}
-                  y2={yScale(supplyPriceValue)}
-                  className={`${gridLineClass} ${dashedClass}`}
-                />
-                <line
-                  x1={xScale(0)}
-                  y1={yScale(supplyPriceValue)}
-                  x2={xScale(currentSupplyQ)}
-                  y2={yScale(supplyPriceValue)}
-                  className={`${gridLineClass} ${dashedClass}`}
-                />
-                <text x={xScale(64)} y={yScale(68)} className={chartLabelClass}>
-                  Supply
-                </text>
-
-                {hoveredMetric === "supply-price" ? (
-                  <line
-                    x1={xScale(0)}
-                    y1={yScale(supplyPriceValue)}
-                    x2={xScale(currentSupplyQ)}
-                    y2={yScale(supplyPriceValue)}
-                    className="[stroke:var(--accent)] [stroke-width:5] [stroke-dasharray:8_6]"
+                {shiftMarket === "supply" && shiftDelta !== 0 && (
+                  <path
+                    d={linePointsToPath(
+                      supplyPoints(shiftDelta).map((point) => ({ x: xScale(point.x), y: yScale(point.y) })),
+                    )}
+                    className={`${curveClass} ${supplyCurveClass} ${accentCurveClass}`}
                   />
-                ) : null}
-
-                {hoveredMetric === "supply-quantity" ? (
-                  <line
-                    x1={xScale(currentSupplyQ)}
-                    y1={yScale(0)}
-                    x2={xScale(currentSupplyQ)}
-                    y2={yScale(supplyPriceValue)}
-                    className="[stroke:var(--accent)] [stroke-width:5] [stroke-dasharray:8_6]"
-                  />
-                ) : null}
-              </>
-            ) : (
-              <>
-                <path
-                  d={linePointsToPath(
-                    (shiftMarket === "demand" ? demandPoints() : supplyPoints()).map((point) => ({
-                      x: xScale(point.x),
-                      y: yScale(point.y),
-                    })),
-                  )}
-                  className={`${curveClass} ${dashedClass} [stroke:rgba(31,42,55,0.38)]`}
-                />
-                <path
-                  d={linePointsToPath(
-                    (shiftMarket === "demand" ? demandPoints(shiftDelta) : supplyPoints(shiftDelta)).map(
-                      (point) => ({
-                        x: xScale(point.x),
-                        y: yScale(point.y),
-                      }),
-                    ),
-                  )}
-                  className={`${curveClass} ${accentCurveClass}`}
-                />
-                <text x={xScale(58)} y={yScale(shiftMarket === "demand" ? 40 : 70)} className={chartSmallLabelClass}>
-                  {shiftMarket === "demand" ? "D1" : "S1"}
-                </text>
-                <text
-                  x={xScale(Math.max(18, Math.min(85, 58 + shiftDelta * 0.5)))}
-                  y={yScale(shiftMarket === "demand" ? 34 : 64)}
-                  className={chartLabelClass}
-                >
-                  {shiftMarket === "demand" ? "D2" : "S2"}
-                </text>
-
-                <line
-                  x1={xScale(0)}
-                  y1={yScale(FIXED_SHIFT_PRICE)}
-                  x2={xScale(AXIS_MAX)}
-                  y2={yScale(FIXED_SHIFT_PRICE)}
-                  className={`${gridLineClass} ${dashedClass}`}
-                />
-                <text x={xScale(0) - 10} y={yScale(FIXED_SHIFT_PRICE) + 4} textAnchor="end" className={chartSmallLabelClass}>
-                  P1
-                </text>
-                <line
-                  x1={xScale(baseQ)}
-                  y1={yScale(0)}
-                  x2={xScale(baseQ)}
-                  y2={yScale(FIXED_SHIFT_PRICE)}
-                  className={`${gridLineClass} ${dashedClass}`}
-                />
-                <line
-                  x1={xScale(shiftedQ)}
-                  y1={yScale(0)}
-                  x2={xScale(shiftedQ)}
-                  y2={yScale(FIXED_SHIFT_PRICE)}
-                  className={`${gridLineClass} ${dashedClass}`}
-                />
-                <text x={xScale(baseQ)} y={yScale(0) + 22} textAnchor="middle" className={chartSmallLabelClass}>
-                  Q1
-                </text>
-                <text x={xScale(shiftedQ)} y={yScale(0) + 22} textAnchor="middle" className={chartSmallLabelClass}>
-                  Q2
-                </text>
-
-                {[0.2, 0.45, 0.7].map((ratio) => {
-                  const y = yScale(80 - ratio * 30);
-                  const startBaseX = shiftMarket === "demand" ? xScale(26 + ratio * 32) : xScale(18 + ratio * 22);
-                  const endBaseX = startBaseX + (xScale(Math.abs(shiftDelta)) - xScale(0)) * (deltaQ >= 0 ? 1 : -1);
-
-                  return (
-                    <line
-                      key={ratio}
-                      x1={startBaseX}
-                      y1={y}
-                      x2={endBaseX}
-                      y2={y}
-                      className={`${
-                        hoveredMetric === "shift-delta"
-                          ? deltaQ >= 0
-                            ? "[stroke:#2f8f68] [stroke-width:6]"
-                            : "[stroke:#c64861] [stroke-width:6]"
-                          : deltaQ >= 0
-                            ? "[stroke:rgba(76,183,171,0.7)] [stroke-width:4]"
-                            : "[stroke:rgba(198,72,97,0.72)] [stroke-width:4]"
-                      }`}
-                    />
-                  );
-                })}
-
-                <line
-                  x1={xScale(baseQ)}
-                  y1={yScale(FIXED_SHIFT_PRICE - 8)}
-                  x2={xScale(shiftedQ)}
-                  y2={yScale(FIXED_SHIFT_PRICE - 8)}
-                  className={`${
-                    deltaQ >= 0
-                      ? "[stroke:#2f8f68] [stroke-width:6]"
-                      : "[stroke:#c64861] [stroke-width:6]"
-                  }`}
-                />
-                <text
-                  x={(xScale(baseQ) + xScale(shiftedQ)) / 2}
-                  y={yScale(FIXED_SHIFT_PRICE - 13)}
-                  textAnchor="middle"
-                  className={chartSmallLabelClass}
-                >
-                  增量 ΔQ
-                </text>
-
-                {hoveredMetric === "shift-conclusion" ? (
-                  <text
-                    x={xScale(50)}
-                    y={yScale(92)}
-                    textAnchor="middle"
-                    className={`${
-                      shiftDirection === "increase"
-                        ? "fill-[#2f8f68]"
-                        : shiftDirection === "decrease"
-                          ? "fill-[#c64861]"
-                          : "fill-[var(--ink)]"
-                    } text-[14px] font-semibold`}
-                  >
-                    {conclusion}
-                  </text>
-                ) : null}
+                )}
               </>
             )}
+
+            {(step !== "movement" || showCurves.includes("demand")) && (
+              <path
+                d={linePointsToPath(
+                  demandPoints(shiftMarket === "demand" ? shiftDelta : 0).map((point) => ({ x: xScale(point.x), y: yScale(point.y) })),
+                )}
+                stroke="transparent"
+                strokeWidth="28"
+                fill="none"
+                onPointerDown={handlePointerDown}
+                className="cursor-ns-resize"
+              />
+            )}
+            {(step !== "movement" || showCurves.includes("supply")) && (
+              <path
+                d={linePointsToPath(
+                  supplyPoints(shiftMarket === "supply" ? shiftDelta : 0).map((point) => ({ x: xScale(point.x), y: yScale(point.y) })),
+                )}
+                stroke="transparent"
+                strokeWidth="28"
+                fill="none"
+                onPointerDown={handlePointerDown}
+                className="cursor-ns-resize"
+              />
+            )}
+
+            {(step !== "movement" || showCurves.includes("demand")) && (
+              <>
+                <circle
+                  cx={xScale(currentDemandQ)}
+                  cy={yScale(priceValue)}
+                  r="10"
+                  className={`${markerStrokeClass} ${pointMarkerClass}`}
+                />
+                <text x={xScale(currentDemandQ) + 12} y={yScale(priceValue) - 12} className={chartSmallLabelClass}>
+                  A
+                </text>
+              </>
+            )}
+            {(step !== "movement" || showCurves.includes("supply")) && (
+              <>
+                <circle
+                  cx={xScale(currentSupplyQ)}
+                  cy={yScale(priceValue)}
+                  r="10"
+                  className={`${markerStrokeClass} ${pointMarkerClass}`}
+                />
+                <text x={xScale(currentSupplyQ) + 12} y={yScale(priceValue) - 12} className={chartSmallLabelClass}>
+                  B
+                </text>
+              </>
+            )}
+
+            <line
+              x1={xScale(0)}
+              y1={yScale(priceValue)}
+              x2={xScale(maxX)}
+              y2={yScale(priceValue)}
+              className={`${gridLineClass} ${dashedClass}`}
+            />
+            {(step !== "movement" || showCurves.includes("demand")) && (
+              <line
+                x1={xScale(currentDemandQ)}
+                y1={yScale(0)}
+                x2={xScale(currentDemandQ)}
+                y2={yScale(priceValue)}
+                className={`${gridLineClass} ${dashedClass}`}
+              />
+            )}
+            {(step !== "movement" || showCurves.includes("supply")) && (
+              <line
+                x1={xScale(currentSupplyQ)}
+                y1={yScale(0)}
+                x2={xScale(currentSupplyQ)}
+                y2={yScale(priceValue)}
+                className={`${gridLineClass} ${dashedClass}`}
+              />
+            )}
+
+            {(step !== "movement" || showCurves.includes("demand")) && (
+              <text x={xScale(85)} y={yScale(demandQuantity(85, shiftMarket === "demand" ? shiftDelta : 0))} className={chartLabelClass}>
+                D
+              </text>
+            )}
+            {(step !== "movement" || showCurves.includes("supply")) && (
+              <text x={xScale(85)} y={yScale(supplyQuantity(85, shiftMarket === "supply" ? shiftDelta : 0))} className={chartLabelClass}>
+                S
+              </text>
+            )}
+
+            {hoveredMetric === "demand-price" ? (
+              <line
+                x1={xScale(0)}
+                y1={yScale(priceValue)}
+                x2={xScale(maxX)}
+                y2={yScale(priceValue)}
+                className="[stroke:var(--accent)] [stroke-width:5] [stroke-dasharray:8_6]"
+              />
+            ) : null}
+
+            {hoveredMetric === "demand-quantity" ? (
+              <line
+                x1={xScale(currentDemandQ)}
+                y1={yScale(0)}
+                x2={xScale(currentDemandQ)}
+                y2={yScale(priceValue)}
+                className="[stroke:var(--accent)] [stroke-width:5] [stroke-dasharray:8_6]"
+              />
+            ) : null}
+
+            {hoveredMetric === "supply-quantity" ? (
+              <line
+                x1={xScale(currentSupplyQ)}
+                y1={yScale(0)}
+                x2={xScale(currentSupplyQ)}
+                y2={yScale(priceValue)}
+                className="[stroke:var(--accent)] [stroke-width:5] [stroke-dasharray:8_6]"
+              />
+            ) : null}
           </svg>
 
           <div className="mt-4">

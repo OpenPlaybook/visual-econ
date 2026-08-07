@@ -26,10 +26,10 @@ import {
   markerStrokeClass,
   metricLabelClass,
   pointMarkerClass,
-  primaryButtonClass,
   rangeClass,
   surfaceClass,
 } from "../../components/ui-classes";
+import { ButtonGroup } from "../../components/button-group";
 
 type LessonStep = "efficiency" | "cost" | "growth";
 type CurveLaw = "increasing" | "constant";
@@ -59,14 +59,14 @@ const lessonSteps: Array<{
   },
   {
     id: "cost",
-    title: "步骤二：权衡与机会成本",
+    title: "步骤二：机会成本分析",
     summary: "让当前点沿曲线移动，直接看到得到 X 必须放弃 Y。",
     description:
       "沿着 PPC 移动代表资源重新分配。若资源专门化程度高，PPC 会向外凸出，边际机会成本递增；若资源完全可替代，PPC 则接近直线，机会成本保持不变。",
   },
   {
     id: "growth",
-    title: "步骤三：经济增长与移动",
+    title: "步骤三：经济增长",
     summary: "把注意力从曲线上的移动，切换到整条边界本身的外移或内缩。",
     description:
       "经济增长不是沿着原 PPC 走，而是让整条 PPC 向外推移。更多资源或技术进步会扩大生产潜能；若技术突破只偏向一种产品，则会出现非平行移动。",
@@ -86,6 +86,7 @@ const baseline = {
 
 const PPC_BASE = 100;
 const PPC_VIEW_MAX = 160;
+const COST_DELTA_X = 15;
 
 function ppcY(
   law: CurveLaw,
@@ -216,7 +217,7 @@ export default function PpcPage() {
   const [utilizationRate, setUtilizationRate] = useState<number>(baseline.utilizationRate);
   const [curveLaw, setCurveLaw] = useState<CurveLaw>(baseline.curveLaw);
   const [costPointA, setCostPointA] = useState<number>(baseline.costPointA);
-  const [costPointB, setCostPointB] = useState<number>(baseline.costPointB);
+  const costPointB = clamp(costPointA + COST_DELTA_X, 0, PPC_BASE);
   const [growthScale, setGrowthScale] = useState<number>(baseline.growthScale);
   const [growthBias, setGrowthBias] = useState<GrowthBias>(baseline.growthBias);
   const [hoveredMetric, setHoveredMetric] = useState<MetricKey | null>(null);
@@ -246,12 +247,7 @@ export default function PpcPage() {
     growthBias === "consumer" ? PPC_BASE : round(PPC_BASE * growthFactor, 2);
   const growthArea = buildGapArea("increasing", xScale, yScale, nextXIntercept, nextYIntercept);
 
-  const chartTitle =
-    step === "efficiency"
-      ? "生产可能性与效率状态"
-      : step === "cost"
-        ? "图解机会成本法则"
-        : "经济增长与生产潜能扩张";
+  const chartTitle = activeStep.title;
   const chartSubtitle =
     step === "efficiency"
       ? "拖动利用率滑块或直接拖点，观察生产点与边界的关系。"
@@ -355,7 +351,7 @@ export default function PpcPage() {
           hoveredMetric={hoveredMetric}
           setHoveredMetric={setHoveredMetric}
           label="消费品最大产能 X 截距"
-          value={round(nextXIntercept, 1).toFixed(1)}
+          value={round(nextXIntercept, 1).toFixed(1) + "%"}
           accentClassName={nextXIntercept > PPC_BASE ? "text-emerald-700" : nextXIntercept < PPC_BASE ? "text-amber-700" : ""}
         />
         <MetricCard
@@ -363,7 +359,7 @@ export default function PpcPage() {
           hoveredMetric={hoveredMetric}
           setHoveredMetric={setHoveredMetric}
           label="资本品最大产能 Y 截距"
-          value={round(nextYIntercept, 1).toFixed(1)}
+          value={round(nextYIntercept, 1).toFixed(1) + "%"}
           accentClassName={nextYIntercept > PPC_BASE ? "text-emerald-700" : nextYIntercept < PPC_BASE ? "text-amber-700" : ""}
         />
       </>
@@ -392,6 +388,15 @@ export default function PpcPage() {
     const nextUtilization = frontier === 0 ? 100 : clamp((attemptedY / frontier) * 100, 50, 100);
     setUtilizationRate(round(nextUtilization, 0));
     setDragNotice("");
+  }
+
+  function syncCostFromPointer(event: PointerEvent<SVGSVGElement>): void {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const relativeX = ((event.clientX - rect.left) / rect.width) * CHART.width;
+    const plotWidth = CHART.width - CHART.margin.left - CHART.margin.right;
+    const rawX = ((relativeX - CHART.margin.left) / plotWidth) * PPC_VIEW_MAX;
+    const nextA = clamp(rawX, 0, PPC_BASE - COST_DELTA_X);
+    setCostPointA(round(nextA, 1));
   }
 
   return (
@@ -470,46 +475,42 @@ export default function PpcPage() {
             <>
               <label className={labelStackClass}>
                 <span className="font-bold">成本法则（资源替代性）</span>
-                <select
+                <ButtonGroup<CurveLaw>
                   value={curveLaw}
-                  onChange={(event) => {
-                    const next = event.target.value as CurveLaw;
+                  onChange={(next) => {
                     setCurveLaw(next);
                     setCostPointA(baseline.costPointA);
-                    setCostPointB(baseline.costPointB);
                   }}
-                  className={inputClass}
-                >
-                  <option value="increasing">机会成本递增</option>
-                  <option value="constant">机会成本不变</option>
-                </select>
+                  options={[
+                { value: "increasing", label: "机会成本递增" },
+                { value: "constant", label: "机会成本不变" },
+              ]}
+                />
               </label>
 
               <label className={labelStackClass}>
-                <span className="font-bold">消费品目标产量</span>
+                <span className="font-bold">消费品生产点 A</span>
                 <input
                   type="range"
-                  min="10"
-                  max="90"
+                  min="0"
+                  max={PPC_BASE - COST_DELTA_X}
                   step="1"
-                  value={costPointB}
+                  value={costPointA}
                   onChange={(event) => {
-                    const next = Number(event.target.value);
-                    setCostPointA(costPointB);
-                    setCostPointB(next);
+                    setCostPointA(Number(event.target.value));
                   }}
                   className={rangeClass}
                 />
-                <strong className="text-[var(--accent)]">{costPointB}</strong>
+                <strong className="text-[var(--accent)]">X的数量：{costPointA}</strong>
                 <p className="m-0 text-sm leading-6 text-[var(--muted)]">
-                  当前会保留上一个点 A，并把新的目标点记为 B，用两点之间的差值直接计算机会成本。
+                  拖动 A 点，B 点将保持固定距离跟随，观察两者之间的机会成本。
                 </p>
               </label>
             </>
           ) : (
             <>
               <label className={labelStackClass}>
-                <span className="font-bold">资源与技术总量</span>
+                <span className="font-bold">资源的数量和质量（技术）和原来的比例</span>
                 <input
                   type="range"
                   min="50"
@@ -519,20 +520,20 @@ export default function PpcPage() {
                   onChange={(event) => setGrowthScale(Number(event.target.value))}
                   className={rangeClass}
                 />
-                <strong className="text-[var(--accent)]">{growthScale}</strong>
+                <strong className="text-[var(--accent)]">{growthScale}%</strong>
               </label>
 
               <label className={labelStackClass}>
                 <span className="font-bold">技术进步偏向</span>
-                <select
+                <ButtonGroup<GrowthBias>
                   value={growthBias}
-                  onChange={(event) => setGrowthBias(event.target.value as GrowthBias)}
-                  className={inputClass}
-                >
-                  <option value="all">全面增长</option>
-                  <option value="consumer">仅消费品技术突破</option>
-                  <option value="capital">仅资本品技术突破</option>
-                </select>
+                  onChange={(next) => setGrowthBias(next as GrowthBias)}
+                  options={[
+                { value: "all", label: "全面增长" },
+                { value: "consumer", label: "仅消费品技术突破" },
+                { value: "capital", label: "仅资本品技术突破" },
+              ]}
+                />
                 <p className="m-0 text-sm leading-6 text-[var(--muted)]">
                   保留一条基准曲线 `PPC₁`，再根据增长方式生成新的 `PPC₂`。
                 </p>
@@ -540,27 +541,7 @@ export default function PpcPage() {
             </>
           )}
 
-          <button
-            type="button"
-            onClick={() => {
-              setHoveredMetric(null);
-              setDragNotice("");
-              if (step === "efficiency") {
-                setEfficiencyX(baseline.efficiencyX);
-                setUtilizationRate(baseline.utilizationRate);
-              } else if (step === "cost") {
-                setCurveLaw(baseline.curveLaw);
-                setCostPointA(baseline.costPointA);
-                setCostPointB(baseline.costPointB);
-              } else {
-                setGrowthScale(baseline.growthScale);
-                setGrowthBias(baseline.growthBias);
-              }
-            }}
-            className={primaryButtonClass}
-          >
-            重置
-          </button>
+
         </aside>
 
         <section className={`${surfaceClass} min-w-0 rounded-[24px] p-4 sm:p-5`}>
@@ -576,14 +557,16 @@ export default function PpcPage() {
             className={chartSvgClass}
             aria-label="Production possibilities curve chart"
             onPointerDown={(event) => {
-              if (step !== "efficiency") return;
+              if (step !== "efficiency" && step !== "cost") return;
               setDraggingPoint(true);
               event.currentTarget.setPointerCapture(event.pointerId);
-              syncEfficiencyFromPointer(event);
+              if (step === "efficiency") syncEfficiencyFromPointer(event);
+              if (step === "cost") syncCostFromPointer(event);
             }}
             onPointerMove={(event) => {
-              if (!draggingPoint || step !== "efficiency") return;
-              syncEfficiencyFromPointer(event);
+              if (!draggingPoint) return;
+              if (step === "efficiency") syncEfficiencyFromPointer(event);
+              if (step === "cost") syncCostFromPointer(event);
             }}
             onPointerUp={(event) => {
               if (!draggingPoint) return;
@@ -600,8 +583,8 @@ export default function PpcPage() {
                 viewBox="0 0 10 10"
                 refX="9"
                 refY="5"
-                markerWidth="7"
-                markerHeight="7"
+                markerWidth="6"
+                markerHeight="6"
                 orient="auto-start-reverse"
               >
                 <path d="M 0 0 L 10 5 L 0 10 z" fill="#2f8f68" />
@@ -611,8 +594,8 @@ export default function PpcPage() {
                 viewBox="0 0 10 10"
                 refX="9"
                 refY="5"
-                markerWidth="7"
-                markerHeight="7"
+                markerWidth="6"
+                markerHeight="6"
                 orient="auto-start-reverse"
               >
                 <path d="M 0 0 L 10 5 L 0 10 z" fill="#c64861" />
@@ -622,8 +605,8 @@ export default function PpcPage() {
                 viewBox="0 0 10 10"
                 refX="9"
                 refY="5"
-                markerWidth="7"
-                markerHeight="7"
+                markerWidth="6"
+                markerHeight="6"
                 orient="auto-start-reverse"
               >
                 <path d="M 0 0 L 10 5 L 0 10 z" fill="rgba(31,42,55,0.55)" />
@@ -660,24 +643,35 @@ export default function PpcPage() {
                   Inefficient / Unemployment
                 </text>
 
-                {hoveredMetric === "efficiency-x" ? (
-                  <line
-                    x1={xScale(efficiencyX)}
-                    y1={CHART.height - CHART.margin.bottom}
-                    x2={xScale(efficiencyX)}
-                    y2={yScale(efficiencyPointY)}
-                    className="[stroke:var(--accent)] [stroke-width:4] [stroke-dasharray:8_6]"
-                  />
-                ) : null}
-
-                {hoveredMetric === "efficiency-y" ? (
-                  <line
-                    x1={CHART.margin.left}
-                    y1={yScale(efficiencyPointY)}
-                    x2={xScale(efficiencyX)}
-                    y2={yScale(efficiencyPointY)}
-                    className="[stroke:var(--accent)] [stroke-width:4] [stroke-dasharray:8_6]"
-                  />
+                {hoveredMetric === "efficiency-x" || hoveredMetric === "efficiency-y" ? (
+                  <>
+                    <line
+                      x1={xScale(efficiencyX)}
+                      y1={yScale(0)}
+                      x2={xScale(efficiencyX)}
+                      y2={yScale(efficiencyPointY)}
+                      className="[stroke:var(--accent)] [stroke-width:4] [stroke-dasharray:8_6]"
+                    />
+                    <line
+                      x1={xScale(0)}
+                      y1={yScale(efficiencyPointY)}
+                      x2={xScale(efficiencyX)}
+                      y2={yScale(efficiencyPointY)}
+                      className="[stroke:var(--accent)] [stroke-width:4] [stroke-dasharray:8_6]"
+                    />
+                    <g transform={`translate(${xScale(efficiencyX)}, ${yScale(0) + 14})`}>
+                      <rect x="-18" y="-10" width="36" height="18" rx="4" className="fill-[var(--accent)]" />
+                      <text textAnchor="middle" y="3" className="fill-white text-[10px] font-bold">
+                        {round(efficiencyX, 1).toFixed(1)}
+                      </text>
+                    </g>
+                    <g transform={`translate(${xScale(0) - 14}, ${yScale(efficiencyPointY)})`}>
+                      <rect x="-38" y="-9" width="38" height="18" rx="4" className="fill-[var(--accent)]" />
+                      <text textAnchor="middle" x="-19" y="4" className="fill-white text-[10px] font-bold">
+                        {round(efficiencyPointY, 1).toFixed(1)}
+                      </text>
+                    </g>
+                  </>
                 ) : null}
 
                 {hoveredMetric === "efficiency-state" && utilizationRate < 100 ? (
@@ -736,7 +730,7 @@ export default function PpcPage() {
                   y1={yScale(pointAY)}
                   x2={xScale(costPointB)}
                   y2={yScale(pointAY)}
-                  className="[stroke:#2f8f68] [stroke-width:4]"
+                  className="[stroke:#2f8f68] [stroke-width:2]"
                   markerEnd="url(#ppc-arrow-green)"
                 />
                 <line
@@ -744,8 +738,8 @@ export default function PpcPage() {
                   y1={yScale(pointAY)}
                   x2={xScale(costPointB)}
                   y2={yScale(pointBY)}
-                  className="[stroke:#c64861] [stroke-width:4]"
-                  markerEnd={pointBY <= pointAY ? "url(#ppc-arrow-red)" : "url(#ppc-arrow-green)"}
+                  className="[stroke:#c64861] [stroke-width:2]"
+                  markerEnd="url(#ppc-arrow-red)"
                 />
 
                 <text
@@ -819,7 +813,7 @@ export default function PpcPage() {
                     y1={arrow.y1}
                     x2={arrow.x2}
                     y2={arrow.y2}
-                    className="[stroke:rgba(31,42,55,0.36)] [stroke-width:3]"
+                    className="[stroke:rgba(31,42,55,0.36)] [stroke-width:1.5]"
                     markerEnd="url(#ppc-arrow-neutral)"
                   />
                 ))}

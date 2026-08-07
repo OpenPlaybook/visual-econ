@@ -43,12 +43,6 @@ const curriculum: CurriculumUnit[] = [
     text: "text-[#7a5732]",
     modules: [
       {
-        href: "/scarcity",
-        topic: "Unit 1.1 / 1.2",
-        title: "稀缺性与资源配置",
-        description: "稀缺、生产要素、资源配置与经济系统对比。",
-      },
-      {
         href: "/ppc",
         topic: "Unit 1.3",
         title: "生产可能性曲线",

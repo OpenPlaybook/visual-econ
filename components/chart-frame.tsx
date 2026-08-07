@@ -1,4 +1,4 @@
-import { CHART, getChartScales, round } from "./chart-utils";
+import { CHART, getChartScales, round, type ChartDimensions } from "./chart-utils";
 import {
   axisClass,
   chartLabelClass,
@@ -12,6 +12,9 @@ type ChartFrameProps = {
   xLabel: string;
   yLabel: string;
   gridLines?: number;
+  equalRatio?: boolean;
+  customTicks?: number[];
+  chart?: ChartDimensions;
 };
 
 export function ChartFrame({
@@ -20,84 +23,94 @@ export function ChartFrame({
   xLabel,
   yLabel,
   gridLines = 5,
+  equalRatio = false,
+  customTicks,
+  chart = CHART,
 }: ChartFrameProps) {
-  const { plotWidth, plotHeight, xScale, yScale } = getChartScales({ xMax, yMax });
-  const ticks = Array.from({ length: gridLines + 1 }, (_, index) => index);
+  const { plotWidth, plotHeight, xScale, yScale } = getChartScales({
+    xMax,
+    yMax,
+    equalRatio,
+    chart,
+  });
+
+  const xTicks = customTicks || Array.from({ length: gridLines + 1 }, (_, i) => (xMax / gridLines) * i);
+  const yTicks = customTicks || Array.from({ length: gridLines + 1 }, (_, i) => (yMax / gridLines) * i);
 
   return (
     <>
-      {ticks.map((tick) => {
-        const xValue = (xMax / gridLines) * tick;
-        const yValue = (yMax / gridLines) * tick;
+      {xTicks.map((xValue, index) => {
+        const yValue = yTicks[index];
+        if (yValue === undefined) return null;
 
         return (
-          <g key={`grid-${tick}`}>
+          <g key={`grid-${index}`}>
             <line
               x1={xScale(xValue)}
-              y1={CHART.margin.top}
+              y1={yScale(yMax)}
               x2={xScale(xValue)}
-              y2={CHART.height - CHART.margin.bottom}
+              y2={yScale(0)}
               className={gridLineClass}
             />
             <line
-              x1={CHART.margin.left}
+              x1={xScale(0)}
               y1={yScale(yValue)}
-              x2={CHART.width - CHART.margin.right}
+              x2={xScale(xMax)}
               y2={yScale(yValue)}
               className={gridLineClass}
             />
-            {tick < gridLines ? (
-              <>
-                <text
-                  x={xScale(xValue)}
-                  y={CHART.height - CHART.margin.bottom + 22}
-                  className={chartSmallLabelClass}
-                  textAnchor="middle"
-                >
-                  {round(xValue, 0)}
-                </text>
-                <text
-                  x={CHART.margin.left - 14}
-                  y={yScale(yValue) + 4}
-                  className={chartSmallLabelClass}
-                  textAnchor="end"
-                >
-                  {round(yValue, 0)}
-                </text>
-              </>
+            {xValue < xMax ? (
+              <text
+                x={xScale(xValue)}
+                y={yScale(0) + 22}
+                className={chartSmallLabelClass}
+                textAnchor="middle"
+              >
+                {round(xValue, 0)}
+              </text>
+            ) : null}
+            {yValue < yMax ? (
+              <text
+                x={xScale(0) - 14}
+                y={yScale(yValue) + 4}
+                className={chartSmallLabelClass}
+                textAnchor="end"
+              >
+                {round(yValue, 0)}
+              </text>
             ) : null}
           </g>
         );
       })}
 
       <line
-        x1={CHART.margin.left}
-        y1={CHART.height - CHART.margin.bottom}
-        x2={CHART.width - CHART.margin.right}
-        y2={CHART.height - CHART.margin.bottom}
+        x1={xScale(0)}
+        y1={yScale(0)}
+        x2={xScale(xMax)}
+        y2={yScale(0)}
         className={axisClass}
       />
       <line
-        x1={CHART.margin.left}
-        y1={CHART.height - CHART.margin.bottom}
-        x2={CHART.margin.left}
-        y2={CHART.margin.top}
+        x1={xScale(0)}
+        y1={yScale(0)}
+        x2={xScale(0)}
+        y2={yScale(yMax)}
         className={axisClass}
       />
       <text
-        x={CHART.margin.left + plotWidth / 2}
-        y={CHART.height - 16}
+        x={xScale(0) + plotWidth / 2}
+        y={yScale(0) + 42}
         className={chartLabelClass}
         textAnchor="middle"
       >
         {xLabel}
       </text>
       <text
-        x={24}
-        y={CHART.margin.top + plotHeight / 2}
+        x={xScale(0) - 48}
+        y={yScale(yMax) + plotHeight / 2}
         className={chartLabelClass}
         textAnchor="middle"
-        transform={`rotate(-90 24 ${CHART.margin.top + plotHeight / 2})`}
+        transform={`rotate(-90 ${xScale(0) - 48} ${yScale(yMax) + plotHeight / 2})`}
       >
         {yLabel}
       </text>

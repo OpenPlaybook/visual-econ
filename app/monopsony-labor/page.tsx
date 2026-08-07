@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type PointerEvent, type ReactNode } from "react";
 
 import { ChartFrame } from "../../components/chart-frame";
 import {
@@ -20,27 +20,26 @@ import {
   curveClass,
   dashedClass,
   gridLineClass,
-  inputClass,
   labelStackClass,
   markerStrokeClass,
   metricLabelClass,
-  pointMarkerClass,
   primaryButtonClass,
   rangeClass,
   surfaceClass,
 } from "../../components/ui-classes";
+import { ButtonGroup } from "../../components/button-group";
 
 type LessonStep = "cost" | "decision" | "dwl";
 type ProductivityShock = "low" | "base" | "high";
 type ComparisonMode = "monopsony-only" | "show-competitive";
 type MetricKey =
-  | "cost-wage"
+  | "cost-new-worker"
   | "cost-mfc"
-  | "cost-extra"
+  | "cost-old-workers"
   | "decision-qm"
   | "decision-wm"
   | "decision-mrp"
-  | "decision-gap"
+  | "decision-mfc"
   | "dwl-qc"
   | "dwl-wc"
   | "dwl-jobs"
@@ -61,7 +60,7 @@ const lessonSteps: Array<{
     description:
       "当企业是劳动力市场唯一的大买家时，它想多招一个人就必须把工资抬高。而这次涨薪不只付给新来的那个人，还要补给前面所有已经在岗的工人，所以边际要素成本 MFC 会高于工资曲线 S。",
     chartTitle: "工资制定者：劳动供给与边际要素成本",
-    chartSubtitle: "拖动雇佣人数，观察工资点和 MFC 点如何分离，以及“给所有老员工补涨薪”这笔额外成本。",
+    chartSubtitle: "拖动 S 上的点或调整目标雇佣人数，观察新员工成本（蓝色）与老员工成本（黄色）如何共同推高 MFC。",
   },
   {
     id: "decision",
@@ -70,7 +69,7 @@ const lessonSteps: Array<{
     description:
       "买方垄断企业还是会按边际原则做决策，只不过现在比较的是 MFC 和 MRP。先在 MFC = MRP 的交点上锁定最优雇佣量，再沿着这个人数向下找到供给曲线上的工资水平，这就是被压低后的买方垄断工资。",
     chartTitle: "买方垄断者的工资决策法则",
-    chartSubtitle: "寻找 MFC = MRP 的交点来定人数，再向下找供给曲线上的工资，并观察剥削差额。",
+    chartSubtitle: "寻找 MFC = MRP 的交点来定人数，再向下找供给曲线上的工资。拖动试探人数，图中同步显示该人数下的 MRP、MFC 与决策建议。",
   },
   {
     id: "dwl",
@@ -99,7 +98,10 @@ function supplyWage(labor: number): number {
 }
 
 function marginalFactorCost(labor: number): number {
-  return 8 + 1.8 * labor;
+  const currentWage = supplyWage(labor);
+  const previousWage = supplyWage(Math.max(0, labor - 1));
+  const oldWorkerCount = Math.max(0, labor - 1);
+  return currentWage + (currentWage - previousWage) * oldWorkerCount;
 }
 
 function mrpBase(labor: number): number {
@@ -117,9 +119,10 @@ function buildCurve(
   fn: (value: number) => number,
   xScale: (value: number) => number,
   yScale: (value: number) => number,
+  start = 0,
 ): Point[] {
   const points: Point[] = [];
-  for (let value = 0; value <= max; value += step) {
+  for (let value = start; value <= max; value += step) {
     points.push({ x: xScale(value), y: yScale(fn(value)) });
   }
   if (points[points.length - 1]?.x !== xScale(max)) {
@@ -222,6 +225,8 @@ export default function MonopsonyLaborPage() {
   const [productivityShock, setProductivityShock] = useState<ProductivityShock>(baseline.productivityShock);
   const [comparisonMode, setComparisonMode] = useState<ComparisonMode>(baseline.comparisonMode);
   const [hoveredMetric, setHoveredMetric] = useState<MetricKey | null>(null);
+  const [isDraggingSupplyPoint, setIsDraggingSupplyPoint] = useState(false);
+  const svgRef = useRef<SVGSVGElement | null>(null);
 
   const activeStep = lessonSteps.find((item) => item.id === step) ?? lessonSteps[0];
   const scales = getChartScales({ xMax: X_MAX, yMax: Y_MAX });
@@ -232,20 +237,38 @@ export default function MonopsonyLaborPage() {
   const previousWage = supplyWage(Math.max(0, currentLabor - 1));
   const raiseGap = currentWage - previousWage;
   const extraCost = raiseGap * Math.max(0, currentLabor - 1);
+  const newWorkerCost = currentWage;
+  const oldWorkerCost = extraCost;
   const oldWorkerRaiseArea =
     currentLabor > 1
       ? rectangleArea(0, currentLabor - 1, currentWage, previousWage, scales.xScale, scales.yScale)
       : null;
 
-  const supplyCurve = buildCurve(X_MAX, 0.1, supplyWage, scales.xScale, scales.yScale);
-  const mfcCurve = buildCurve(X_MAX, 0.1, marginalFactorCost, scales.xScale, scales.yScale);
+  function updateLaborFromPointer(event: PointerEvent<SVGSVGElement | SVGCircleElement>) {
+    const svg = svgRef.current;
+    if (!svg) return;
+
+    const rect = svg.getBoundingClientRect();
+    const x = ((event.clientX - rect.left) / rect.width) * CHART.width;
+    const chartX = clamp(x, CHART.margin.left, CHART.width - CHART.margin.right);
+    const nextLabor = Math.round(((chartX - CHART.margin.left) / scales.plotWidth) * X_MAX);
+    setLabor(clamp(nextLabor, 1, X_MAX));
+  }
+
+  function startSupplyPointDrag(event: PointerEvent<SVGCircleElement>) {
+    setIsDraggingSupplyPoint(true);
+    event.currentTarget.setPointerCapture(event.pointerId);
+    updateLaborFromPointer(event);
+  }
+
+  const supplyCurve = buildCurve(X_MAX, 0.1, supplyWage, scales.xScale, scales.yScale, step === "cost" ? 1 : 0);
+  const mfcCurve = buildCurve(X_MAX, 0.1, marginalFactorCost, scales.xScale, scales.yScale, step === "cost" ? 1 : 0);
   const mrpCurve = buildCurve(X_MAX, 0.1, (l) => mrpWithShock(l, productivityShock), scales.xScale, scales.yScale);
 
-  const mfcInterceptQ = (20 + (productivityShock === "high" ? 4 : productivityShock === "low" ? -4 : 0)) / 3.2;
+  const mfcInterceptQ = (20.9 + (productivityShock === "high" ? 4 : productivityShock === "low" ? -4 : 0)) / 3.2;
   const optimalQm = clamp(mfcInterceptQ, 0, X_MAX);
   const monopsonyWage = supplyWage(optimalQm);
   const optimalMrp = mrpWithShock(optimalQm, productivityShock);
-  const exploitationGap = optimalMrp - monopsonyWage;
 
   const trialQ = clamp(trialLabor, 0, X_MAX);
   const trialMfc = marginalFactorCost(trialQ);
@@ -256,6 +279,22 @@ export default function MonopsonyLaborPage() {
       : trialMrp > trialMfc
         ? "继续雇佣"
         : "应减少雇佣";
+  const decisionLabelX = clamp(
+    scales.xScale(trialQ) + (trialQ > 7 ? -220 : 18),
+    CHART.margin.left + 8,
+    CHART.width - CHART.margin.right - 210,
+  );
+  const decisionLabelY = clamp(
+    scales.yScale(Math.max(trialMrp, trialMfc)) - 58,
+    CHART.margin.top + 8,
+    CHART.height - CHART.margin.bottom - 84,
+  );
+  const decisionAdviceFill =
+    Math.abs(trialMrp - trialMfc) < 0.6
+      ? "#b45309"
+      : trialMrp > trialMfc
+        ? "#047857"
+        : "#be123c";
 
   const competitiveQ = clamp(
     (20 + (productivityShock === "high" ? 4 : productivityShock === "low" ? -4 : 0)) / 2.3,
@@ -271,13 +310,25 @@ export default function MonopsonyLaborPage() {
     step === "cost" ? (
       <>
         <MetricCard
-          metricKey="cost-wage"
+          metricKey="cost-new-worker"
           hoveredMetric={hoveredMetric}
           setHoveredMetric={setHoveredMetric}
-          label="当前工资水平 Wage"
-          value={round(currentWage, 2).toFixed(2)}
+          label="新员工成本"
+          value={round(newWorkerCost, 2).toFixed(2)}
           accentClassName="text-sky-700"
         />
+        <MetricCard
+          metricKey="cost-old-workers"
+          hoveredMetric={hoveredMetric}
+          setHoveredMetric={setHoveredMetric}
+          label="老员工成本"
+          value={round(oldWorkerCost, 2).toFixed(2)}
+          accentClassName="text-amber-700"
+        >
+          <p className="mt-2 text-xs leading-5 text-[var(--muted)]">
+            {currentLabor > 1 ? `${currentLabor - 1} 名老员工 × 涨薪 ${round(raiseGap, 2).toFixed(2)}` : "第一名员工没有老员工补涨薪"}
+          </p>
+        </MetricCard>
         <MetricCard
           metricKey="cost-mfc"
           hoveredMetric={hoveredMetric}
@@ -285,14 +336,6 @@ export default function MonopsonyLaborPage() {
           label="边际要素成本 MFC"
           value={round(currentMfc, 2).toFixed(2)}
           accentClassName="text-rose-700"
-        />
-        <MetricCard
-          metricKey="cost-extra"
-          hoveredMetric={hoveredMetric}
-          setHoveredMetric={setHoveredMetric}
-          label="老员工涨薪带来的额外成本"
-          value={round(extraCost, 2).toFixed(2)}
-          accentClassName="text-amber-700"
         />
       </>
     ) : step === "decision" ? (
@@ -317,16 +360,16 @@ export default function MonopsonyLaborPage() {
           metricKey="decision-mrp"
           hoveredMetric={hoveredMetric}
           setHoveredMetric={setHoveredMetric}
-          label="工人边际收益产品 MRP"
-          value={round(optimalMrp, 2).toFixed(2)}
+          label="当前 MRP"
+          value={round(trialMrp, 2).toFixed(2)}
           accentClassName="text-emerald-700"
         />
         <MetricCard
-          metricKey="decision-gap"
+          metricKey="decision-mfc"
           hoveredMetric={hoveredMetric}
           setHoveredMetric={setHoveredMetric}
-          label="每名工人的剥削差额"
-          value={round(exploitationGap, 2).toFixed(2)}
+          label="当前 MFC"
+          value={round(trialMfc, 2).toFixed(2)}
           accentClassName="text-rose-700"
         >
           <div className="mt-2">
@@ -461,28 +504,28 @@ export default function MonopsonyLaborPage() {
 
               <label className={labelStackClass}>
                 <span className="font-bold">劳动生产率冲击</span>
-                <select
+                <ButtonGroup<ProductivityShock>
                   value={productivityShock}
-                  onChange={(event) => setProductivityShock(event.target.value as ProductivityShock)}
-                  className={inputClass}
-                >
-                  <option value="low">生产率下降</option>
-                  <option value="base">维持现状</option>
-                  <option value="high">生产率提升</option>
-                </select>
+                  onChange={(next) => setProductivityShock(next as ProductivityShock)}
+                  options={[
+                { value: "low", label: "生产率下降" },
+                { value: "base", label: "维持现状" },
+                { value: "high", label: "生产率提升" },
+              ]}
+                />
               </label>
             </>
           ) : (
             <label className={labelStackClass}>
               <span className="font-bold">市场结构对比</span>
-              <select
+              <ButtonGroup<ComparisonMode>
                 value={comparisonMode}
-                onChange={(event) => setComparisonMode(event.target.value as ComparisonMode)}
-                className={inputClass}
-              >
-                <option value="monopsony-only">仅显示买方垄断均衡</option>
-                <option value="show-competitive">叠加显示完全竞争基准</option>
-              </select>
+                onChange={(next) => setComparisonMode(next as ComparisonMode)}
+                options={[
+                { value: "monopsony-only", label: "仅显示买方垄断均衡" },
+                { value: "show-competitive", label: "叠加显示完全竞争基准" },
+              ]}
+              />
             </label>
           )}
 
@@ -520,15 +563,59 @@ export default function MonopsonyLaborPage() {
           ) : null}
 
           <div className="rounded-[24px] border border-[var(--line)] bg-white/75 p-3 sm:p-4">
-            <svg viewBox={`0 0 ${CHART.width} ${CHART.height}`} className={chartSvgClass} role="img">
-              <ChartFrame xMax={X_MAX} yMax={Y_MAX} xLabel="劳动力数量 (Q)" yLabel="工资 / 成本 / 收益" />
+            <svg
+              ref={svgRef}
+              viewBox={`0 0 ${CHART.width} ${CHART.height}`}
+              className={chartSvgClass}
+              role="img"
+              onPointerMove={(event) => {
+                if (step === "cost" && isDraggingSupplyPoint) {
+                  updateLaborFromPointer(event);
+                }
+              }}
+              onPointerUp={() => setIsDraggingSupplyPoint(false)}
+              onPointerLeave={() => setIsDraggingSupplyPoint(false)}
+            >
+              <ChartFrame
+                xMax={X_MAX}
+                yMax={Y_MAX}
+                xLabel="劳动力数量 (Q)"
+                yLabel={step === "cost" ? "工资 / 成本" : "工资 / 成本 / 收益"}
+              />
 
               {step === "cost" && oldWorkerRaiseArea ? (
                 <path
                   d={areaPointsToPath(oldWorkerRaiseArea)}
                   fill="rgba(245,158,11,0.18)"
-                  className={hoveredMetric === "cost-extra" ? "animate-pulse" : ""}
+                  className={hoveredMetric === "cost-old-workers" ? "animate-pulse" : ""}
                 />
+              ) : null}
+
+              {step === "cost" ? (
+                <>
+                  <path
+                    d={areaPointsToPath(rectangleArea(
+                      clamp(currentLabor - 0.36, 0, X_MAX),
+                      clamp(currentLabor + 0.36, 0, X_MAX),
+                      currentWage,
+                      0,
+                      scales.xScale,
+                      scales.yScale,
+                    ))}
+                    fill="rgba(59,130,246,0.22)"
+                    className={hoveredMetric === "cost-new-worker" ? "animate-pulse" : ""}
+                  />
+                  {oldWorkerRaiseArea ? (
+                    <text
+                      x={scales.xScale((currentLabor - 1) / 2)}
+                      y={(scales.yScale(currentWage) + scales.yScale(previousWage)) / 2 + 4}
+                      textAnchor="middle"
+                      className="fill-amber-800 text-[12px] font-semibold"
+                    >
+                      老员工成本
+                    </text>
+                  ) : null}
+                </>
               ) : null}
 
               {step === "dwl" && comparisonMode === "show-competitive" ? (
@@ -546,14 +633,16 @@ export default function MonopsonyLaborPage() {
               />
               <path
                 d={linePointsToPath(mfcCurve)}
-                className={`${curveClass} ${hoveredMetric === "cost-mfc" ? "stroke-[5]" : ""}`}
+                className={`${curveClass} ${hoveredMetric === "cost-mfc" || hoveredMetric === "decision-mfc" ? "stroke-[5]" : ""}`}
                 stroke="rgba(239,68,68,0.92)"
               />
-              <path
-                d={linePointsToPath(mrpCurve)}
-                className={`${curveClass} ${hoveredMetric === "decision-mrp" ? "stroke-[5]" : ""}`}
-                stroke="rgba(15,118,110,0.94)"
-              />
+              {step !== "cost" ? (
+                <path
+                  d={linePointsToPath(mrpCurve)}
+                  className={`${curveClass} ${hoveredMetric === "decision-mrp" ? "stroke-[5]" : ""}`}
+                  stroke="rgba(15,118,110,0.94)"
+                />
+              ) : null}
 
               {step === "cost" ? (
                 <>
@@ -567,8 +656,10 @@ export default function MonopsonyLaborPage() {
                   <circle
                     cx={scales.xScale(currentLabor)}
                     cy={scales.yScale(currentWage)}
-                    r="7"
-                    className={`${markerStrokeClass} ${pointMarkerClass}`}
+                    r="9"
+                    fill="rgba(59,130,246,0.94)"
+                    className={`${markerStrokeClass} cursor-ew-resize`}
+                    onPointerDown={startSupplyPointDrag}
                   />
                   <circle
                     cx={scales.xScale(currentLabor)}
@@ -577,8 +668,13 @@ export default function MonopsonyLaborPage() {
                     fill="rgba(239,68,68,0.92)"
                     className={markerStrokeClass}
                   />
-                  <text x={scales.xScale(currentLabor) + 10} y={scales.yScale(currentWage) - 8} className={chartSmallLabelClass}>
-                    Wage
+                  <text
+                    x={scales.xScale(currentLabor)}
+                    y={scales.yScale(0) + 20}
+                    textAnchor="middle"
+                    className={chartSmallLabelClass}
+                  >
+                    新员工成本
                   </text>
                   <text x={scales.xScale(currentLabor) + 10} y={scales.yScale(currentMfc) + 18} className={chartSmallLabelClass}>
                     MFC
@@ -594,6 +690,20 @@ export default function MonopsonyLaborPage() {
                     x2={scales.xScale(trialQ)}
                     y2={CHART.height - CHART.margin.bottom}
                     className={`${gridLineClass} ${dashedClass}`}
+                  />
+                  <line
+                    x1={scales.xScale(0)}
+                    y1={scales.yScale(trialMrp)}
+                    x2={scales.xScale(trialQ)}
+                    y2={scales.yScale(trialMrp)}
+                    className={`${dashedClass} [stroke:#0f766e] [stroke-width:3]`}
+                  />
+                  <line
+                    x1={scales.xScale(0)}
+                    y1={scales.yScale(trialMfc)}
+                    x2={scales.xScale(trialQ)}
+                    y2={scales.yScale(trialMfc)}
+                    className={`${dashedClass} [stroke:#ef4444] [stroke-width:3]`}
                   />
                   <line
                     x1={scales.xScale(optimalQm)}
@@ -616,22 +726,43 @@ export default function MonopsonyLaborPage() {
                     fill="rgba(245,158,11,0.92)"
                     className={markerStrokeClass}
                   />
-                  <line
-                    x1={scales.xScale(optimalQm) + 20}
-                    y1={scales.yScale(optimalMrp)}
-                    x2={scales.xScale(optimalQm) + 20}
-                    y2={scales.yScale(monopsonyWage)}
-                    stroke="rgba(239,68,68,0.92)"
-                    strokeWidth={hoveredMetric === "decision-gap" ? 8 : 5}
-                    className={hoveredMetric === "decision-gap" ? "animate-pulse" : ""}
+                  <circle
+                    cx={scales.xScale(trialQ)}
+                    cy={scales.yScale(trialMrp)}
+                    r="7"
+                    fill="rgba(15,118,110,0.94)"
+                    className={markerStrokeClass}
                   />
-                  <text
-                    x={scales.xScale(optimalQm) + 28}
-                    y={(scales.yScale(optimalMrp) + scales.yScale(monopsonyWage)) / 2}
-                    className="fill-rose-700 text-[12px] font-semibold"
-                  >
-                    Exploitation Gap
-                  </text>
+                  <circle
+                    cx={scales.xScale(trialQ)}
+                    cy={scales.yScale(trialMfc)}
+                    r="7"
+                    fill="rgba(239,68,68,0.92)"
+                    className={markerStrokeClass}
+                  />
+                  <g>
+                    <rect
+                      x={decisionLabelX}
+                      y={decisionLabelY}
+                      width="210"
+                      height="84"
+                      rx="14"
+                      fill="rgba(255,255,255,0.92)"
+                      stroke="rgba(223,213,199,0.95)"
+                    />
+                    <text x={decisionLabelX + 14} y={decisionLabelY + 24} className="fill-[var(--ink)] text-[13px] font-bold">
+                      当前人数 Q = {round(trialQ, 1).toFixed(1)}
+                    </text>
+                    <text x={decisionLabelX + 14} y={decisionLabelY + 47} className="fill-teal-700 text-[12px] font-semibold">
+                      MRP {round(trialMrp, 2).toFixed(2)}
+                    </text>
+                    <text x={decisionLabelX + 96} y={decisionLabelY + 47} className="fill-rose-700 text-[12px] font-semibold">
+                      MFC {round(trialMfc, 2).toFixed(2)}
+                    </text>
+                    <text x={decisionLabelX + 14} y={decisionLabelY + 70} fill={decisionAdviceFill} className="text-[12px] font-bold">
+                      {hiringAdvice}
+                    </text>
+                  </g>
                 </>
               ) : null}
 
@@ -692,9 +823,11 @@ export default function MonopsonyLaborPage() {
               <text x={scales.xScale(7.3)} y={scales.yScale(marginalFactorCost(7.3) + 1.2)} className={chartLabelClass}>
                 MFC
               </text>
-              <text x={scales.xScale(7.8)} y={scales.yScale(mrpWithShock(7.8, productivityShock) - 1.6)} className={chartLabelClass}>
-                MRP
-              </text>
+              {step !== "cost" ? (
+                <text x={scales.xScale(7.8)} y={scales.yScale(mrpWithShock(7.8, productivityShock) - 1.6)} className={chartLabelClass}>
+                  MRP
+                </text>
+              ) : null}
             </svg>
           </div>
 

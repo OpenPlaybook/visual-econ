@@ -29,6 +29,7 @@ import {
   rangeClass,
   surfaceClass,
 } from "../../components/ui-classes";
+import { ButtonGroup } from "../../components/button-group";
 
 type LessonStep = "revenue" | "profit" | "dwl";
 type CostStructure = "profit" | "loss";
@@ -37,6 +38,7 @@ type MetricKey =
   | "revenue-price"
   | "revenue-mr"
   | "revenue-loss"
+  | "revenue-change"
   | "profit-qm"
   | "profit-pm"
   | "profit-atc"
@@ -172,6 +174,35 @@ function areaBetweenCurves(
   return [...top, ...bottom.reverse()];
 }
 
+function areaBetweenHorizontalAndCurve(
+  start: number,
+  end: number,
+  step: number,
+  lineValue: number,
+  curveFn: (value: number) => number,
+  xScale: (value: number) => number,
+  yScale: (value: number) => number,
+): Point[] | null {
+  if (end - start <= 0.02) {
+    return null;
+  }
+
+  const top: Point[] = [];
+  const bottom: Point[] = [];
+
+  for (let value = start; value <= end; value += step) {
+    const curveValue = curveFn(value);
+    top.push({ x: xScale(value), y: yScale(Math.max(lineValue, curveValue)) });
+    bottom.push({ x: xScale(value), y: yScale(Math.min(lineValue, curveValue)) });
+  }
+
+  const endCurveValue = curveFn(end);
+  top.push({ x: xScale(end), y: yScale(Math.max(lineValue, endCurveValue)) });
+  bottom.push({ x: xScale(end), y: yScale(Math.min(lineValue, endCurveValue)) });
+
+  return [...top, ...bottom.reverse()];
+}
+
 function statusPill(kind: "good" | "warn" | "loss", text: string) {
   const className =
     kind === "good"
@@ -226,6 +257,7 @@ function MetricCard({
 export default function MonopolyPage() {
   const [step, setStep] = useState<LessonStep>(baseline.step);
   const [revenueQuantity, setRevenueQuantity] = useState<number>(baseline.revenueQuantity);
+  const [previousRevenueQuantity, setPreviousRevenueQuantity] = useState<number>(baseline.revenueQuantity);
   const [firmQuantity, setFirmQuantity] = useState<number>(baseline.firmQuantity);
   const [costStructure, setCostStructure] = useState<CostStructure>(baseline.costStructure);
   const [marketComparison, setMarketComparison] = useState<MarketComparison>(baseline.marketComparison);
@@ -249,6 +281,40 @@ export default function MonopolyPage() {
     previousQ > 0
       ? rectangleArea(previousQ, currentRevenueQ, previousPrice, currentPrice, scales.xScale, scales.yScale)
       : null;
+  const previousTargetQ = clamp(previousRevenueQuantity, 1, X_MAX);
+  const previousTargetPrice = demandPrice(previousTargetQ);
+  const currentRevenue = currentPrice * currentRevenueQ;
+  const previousRevenue = previousTargetPrice * previousTargetQ;
+  const revenueChange = currentRevenue - previousRevenue;
+  const currentRevenueArea = rectangleArea(0, currentRevenueQ, currentPrice, 0, scales.xScale, scales.yScale);
+  const comparisonOverlapQ = Math.min(currentRevenueQ, previousTargetQ);
+  const revenueOverlapChangeArea =
+    Math.abs(currentPrice - previousTargetPrice) > 0.02 && comparisonOverlapQ > 0
+      ? rectangleArea(
+          0,
+          comparisonOverlapQ,
+          Math.max(currentPrice, previousTargetPrice),
+          Math.min(currentPrice, previousTargetPrice),
+          scales.xScale,
+          scales.yScale,
+        )
+      : null;
+  const revenueQuantityChangeArea =
+    Math.abs(currentRevenueQ - previousTargetQ) > 0.02
+      ? rectangleArea(
+          Math.min(currentRevenueQ, previousTargetQ),
+          Math.max(currentRevenueQ, previousTargetQ),
+          currentRevenueQ > previousTargetQ ? currentPrice : previousTargetPrice,
+          0,
+          scales.xScale,
+          scales.yScale,
+        )
+      : null;
+  const overlapRevenueChange = (currentPrice - previousTargetPrice) * comparisonOverlapQ;
+  const quantityRevenueChange =
+    currentRevenueQ > previousTargetQ
+      ? currentPrice * (currentRevenueQ - previousTargetQ)
+      : -previousTargetPrice * (previousTargetQ - currentRevenueQ);
 
   const monopolyQ = (DEMAND_INTERCEPT - 4) / (2 * DEMAND_SLOPE + 0.16);
   const monopolyPrice = demandPrice(monopolyQ);
@@ -308,6 +374,18 @@ export default function MonopolyPage() {
           accentClassName="text-amber-700"
         >
           <div className="mt-2">{statusPill("warn", "MR = 新价格 - 降价损失")}</div>
+        </MetricCard>
+        <MetricCard
+          metricKey="revenue-change"
+          hoveredMetric={hoveredMetric}
+          setHoveredMetric={setHoveredMetric}
+          label="收入面积变化"
+          value={`${revenueChange >= 0 ? "+" : ""}${round(revenueChange, 2).toFixed(2)}`}
+          accentClassName={revenueChange >= 0 ? "text-emerald-700" : "text-rose-700"}
+        >
+          <div className="mt-2">
+            {statusPill(revenueChange >= 0 ? "good" : "loss", `当前收入 ${round(currentRevenue, 2).toFixed(2)}`)}
+          </div>
         </MetricCard>
       </>
     ) : step === "profit" ? (
@@ -450,7 +528,10 @@ export default function MonopolyPage() {
                 max={X_MAX}
                 step="0.1"
                 value={revenueQuantity}
-                onChange={(event) => setRevenueQuantity(Number(event.target.value))}
+                onChange={(event) => {
+                  setPreviousRevenueQuantity(revenueQuantity);
+                  setRevenueQuantity(Number(event.target.value));
+                }}
                 className={rangeClass}
               />
               <strong className="text-[var(--accent)]">{round(revenueQuantity, 1).toFixed(1)}</strong>
@@ -473,27 +554,27 @@ export default function MonopolyPage() {
 
               <label className={labelStackClass}>
                 <span className="font-bold">成本结构 Cost Structure</span>
-                <select
+                <ButtonGroup<CostStructure>
                   value={costStructure}
-                  onChange={(event) => setCostStructure(event.target.value as CostStructure)}
-                  className={inputClass}
-                >
-                  <option value="profit">获得经济利润</option>
-                  <option value="loss">遭遇经济亏损</option>
-                </select>
+                  onChange={(next) => setCostStructure(next as CostStructure)}
+                  options={[
+                { value: "profit", label: "获得经济利润" },
+                { value: "loss", label: "遭遇经济亏损" },
+              ]}
+                />
               </label>
             </>
           ) : (
             <label className={labelStackClass}>
               <span className="font-bold">市场结构对比</span>
-              <select
+              <ButtonGroup<MarketComparison>
                 value={marketComparison}
-                onChange={(event) => setMarketComparison(event.target.value as MarketComparison)}
-                className={inputClass}
-              >
-                <option value="monopoly-only">仅显示垄断均衡</option>
-                <option value="show-social">显示社会最优基准</option>
-              </select>
+                onChange={(next) => setMarketComparison(next as MarketComparison)}
+                options={[
+                { value: "monopoly-only", label: "仅显示垄断均衡" },
+                { value: "show-social", label: "显示社会最优基准" },
+              ]}
+              />
             </label>
           )}
 
@@ -502,6 +583,7 @@ export default function MonopolyPage() {
             onClick={() => {
               setHoveredMetric(null);
               if (step === "revenue") {
+                setPreviousRevenueQuantity(baseline.revenueQuantity);
                 setRevenueQuantity(baseline.revenueQuantity);
               } else if (step === "profit") {
                 setFirmQuantity(baseline.firmQuantity);
@@ -546,6 +628,32 @@ export default function MonopolyPage() {
                   d={areaPointsToPath(priceLossArea)}
                   fill="rgba(245,158,11,0.18)"
                   className={hoveredMetric === "revenue-loss" ? "animate-pulse" : ""}
+                />
+              ) : null}
+
+              {step === "revenue" ? (
+                <path
+                  d={areaPointsToPath(currentRevenueArea)}
+                  fill="rgba(59,130,246,0.08)"
+                  stroke="rgba(59,130,246,0.2)"
+                  strokeWidth="1.5"
+                  className={hoveredMetric === "revenue-price" || hoveredMetric === "revenue-change" ? "animate-pulse" : ""}
+                />
+              ) : null}
+
+              {step === "revenue" && revenueOverlapChangeArea ? (
+                <path
+                  d={areaPointsToPath(revenueOverlapChangeArea)}
+                  fill={overlapRevenueChange >= 0 ? "rgba(16,185,129,0.34)" : "rgba(244,63,94,0.3)"}
+                  className={hoveredMetric === "revenue-change" ? "animate-pulse" : ""}
+                />
+              ) : null}
+
+              {step === "revenue" && revenueQuantityChangeArea ? (
+                <path
+                  d={areaPointsToPath(revenueQuantityChangeArea)}
+                  fill={quantityRevenueChange >= 0 ? "rgba(16,185,129,0.4)" : "rgba(244,63,94,0.34)"}
+                  className={hoveredMetric === "revenue-change" ? "animate-pulse" : ""}
                 />
               ) : null}
 
@@ -623,6 +731,23 @@ export default function MonopolyPage() {
                   </text>
                   <text x={scales.xScale(currentRevenueQ) + 10} y={scales.yScale(currentMR) + 18} className={chartSmallLabelClass}>
                     MR = {round(currentMR, 2)}
+                  </text>
+                  <rect
+                    x={CHART.width - CHART.margin.right - 206}
+                    y={28}
+                    width="206"
+                    height="62"
+                    rx="16"
+                    fill="rgba(255,255,255,0.84)"
+                    stroke="rgba(31,42,55,0.12)"
+                  />
+                  <rect x={CHART.width - CHART.margin.right - 190} y={43} width="16" height="10" rx="3" fill="rgba(16,185,129,0.42)" />
+                  <text x={CHART.width - CHART.margin.right - 168} y={52} className={chartSmallLabelClass}>
+                    增加的收入面积
+                  </text>
+                  <rect x={CHART.width - CHART.margin.right - 190} y={67} width="16" height="10" rx="3" fill="rgba(244,63,94,0.36)" />
+                  <text x={CHART.width - CHART.margin.right - 168} y={76} className={chartSmallLabelClass}>
+                    减少的收入面积
                   </text>
                 </>
               ) : null}

@@ -255,8 +255,6 @@ export default function MarginalPage() {
   const marginalScales = getChartScales({ xMax: MAX_Q, yMax: 26 });
   const mbCurve = buildCurve(MAX_Q, 0.2, marginalBenefit, marginalScales.xScale, marginalScales.yScale);
   const mcCurve = buildCurve(MAX_Q, 0.2, marginalCost, marginalScales.xScale, marginalScales.yScale);
-  const mbArea = areaUnderCurve(currentQ, 0.2, marginalBenefit, marginalScales.xScale, marginalScales.yScale);
-  const mcArea = areaUnderCurve(currentQ, 0.2, marginalCost, marginalScales.xScale, marginalScales.yScale);
   const marginalGreenArea =
     netPositive > 0
       ? areaBetweenCurves(
@@ -719,8 +717,6 @@ export default function MarginalPage() {
                 </>
               ) : (
                 <>
-                  <path d={areaPointsToPath(mbArea)} className="fill-[rgba(60,130,214,0.14)]" />
-                  <path d={areaPointsToPath(mcArea)} className="fill-[rgba(198,72,97,0.12)]" />
                   {marginalGreenArea ? (
                     <path d={areaPointsToPath(marginalGreenArea)} className="fill-[rgba(76,183,171,0.18)]" />
                   ) : null}

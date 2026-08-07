@@ -28,6 +28,7 @@ import {
   rangeClass,
   surfaceClass,
 } from "../../components/ui-classes";
+import { ButtonGroup } from "../../components/button-group";
 
 type LessonStep = "short-run" | "long-run" | "efficiency";
 type CostPosition = "profit" | "loss";
@@ -468,14 +469,14 @@ export default function MonopolisticCompetitionPage() {
             <>
               <label className={labelStackClass}>
                 <span className="font-bold">短期成本位置</span>
-                <select
+                <ButtonGroup<CostPosition>
                   value={costPosition}
-                  onChange={(event) => setCostPosition(event.target.value as CostPosition)}
-                  className={inputClass}
-                >
-                  <option value="profit">获得经济利润</option>
-                  <option value="loss">遭遇经济亏损</option>
-                </select>
+                  onChange={(next) => setCostPosition(next as CostPosition)}
+                  options={[
+                { value: "profit", label: "获得经济利润" },
+                { value: "loss", label: "遭遇经济亏损" },
+              ]}
+                />
               </label>
 
               <label className={labelStackClass}>
@@ -496,14 +497,14 @@ export default function MonopolisticCompetitionPage() {
             <>
               <label className={labelStackClass}>
                 <span className="font-bold">市场初始状态</span>
-                <select
+                <ButtonGroup<MarketState>
                   value={marketState}
-                  onChange={(event) => setMarketState(event.target.value as MarketState)}
-                  className={inputClass}
-                >
-                  <option value="profit">行业存在利润 (吸引新店)</option>
-                  <option value="loss">行业存在亏损 (老店倒闭)</option>
-                </select>
+                  onChange={(next) => setMarketState(next as MarketState)}
+                  options={[
+                { value: "profit", label: "行业存在利润 (吸引新店)" },
+                { value: "loss", label: "行业存在亏损 (老店倒闭)" },
+              ]}
+                />
               </label>
 
               <label className={labelStackClass}>
@@ -523,15 +524,15 @@ export default function MonopolisticCompetitionPage() {
           ) : (
             <label className={labelStackClass}>
               <span className="font-bold">辅助分析线</span>
-              <select
+              <ButtonGroup<AnalysisView>
                 value={analysisView}
-                onChange={(event) => setAnalysisView(event.target.value as AnalysisView)}
-                className={inputClass}
-              >
-                <option value="equilibrium">仅显示长期均衡</option>
-                <option value="productive">叠加显示生产效率基准</option>
-                <option value="allocative">叠加显示分配效率基准</option>
-              </select>
+                onChange={(next) => setAnalysisView(next as AnalysisView)}
+                options={[
+                { value: "equilibrium", label: "仅显示长期均衡" },
+                { value: "productive", label: "叠加显示生产效率基准" },
+                { value: "allocative", label: "叠加显示分配效率基准" },
+              ]}
+              />
             </label>
           )}
 
